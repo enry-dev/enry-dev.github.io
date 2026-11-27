@@ -33,7 +33,7 @@
         </div>
       </section>
     </main>
-    <div class="version-label">BETA 0.4 (27/10/2026)</div>
+    <div class="version-label">VERSIONE 5 (27/11/2026)</div>
   </div>
 
   <div id="busted-overlay">
@@ -46,6 +46,14 @@
       <div class="pause-kicker">STAR CITY // SYSTEM PAUSED</div>
       <h2>PAUSA</h2>
       <p>Il gioco e stato fermato.</p>
+      <div class="pause-quality">
+        <label for="graphics-quality-select">QUALITÀ GRAFICA</label>
+        <select id="graphics-quality-select" aria-label="Qualità grafica">
+          <option value="low">BASSA</option>
+          <option value="medium">MEDIA</option>
+          <option value="high">ALTA (ORIGINALE)</option>
+        </select>
+      </div>
       <div class="pause-sensitivity">
         <label for="touch-sensitivity-range">SENSIBILITÀ MOVIMENTO</label>
         <div class="sensitivity-row">
@@ -59,7 +67,7 @@
       </div>
       <div class="pause-hint">Premi ESC per riprendere</div>
     </div>
-    <div class="version-label">BETA 0.3 (12/09/2026)</div>
+    <div class="version-label">VERSIONE 5 (27/11/2026)</div>
   </div>
 
   <div id="hud" style="display:none;">
@@ -97,14 +105,36 @@
       <div id="speed-val">0</div>
       <div id="speed-unit">KM/H</div>
     </div>
-    <div class="version-label">BETA 0.3 (12/09/2026)</div>
+    <div class="version-label">VERSIONE 5 (27/11/2026)</div>
     <div id="debug-panel" aria-label="Informazioni debug">
       <div class="debug-title">DEBUG / LIVE</div>
       <div id="debug-readout"></div>
     </div>
     <div id="toast"></div>
-    <div id="controls-hint">W/S/A/D muovi · Mouse guarda · Tasto destro mira · Tasto sinistro spara · E entra/esci/ruba
+    <div id="controls-hint">W/S/A/D muovi · SHIFT deriva in auto · Mouse guarda · Tasto destro mira · Tasto sinistro spara · E entra/esci/ruba
       auto · 1-4 cambia arma</div>
+    <div id="inventory-bar" class="hud-panel" aria-label="Inventario">
+        <div class="inventory-slot" data-weapon="pistol" aria-label="Slot 1: Pistola">
+          <span class="inventory-number">1</span>
+          <img class="weapon-pixel" src="images/weapons/pistol.png" alt="" aria-hidden="true">
+        </div>
+        <div class="inventory-slot" data-weapon="smg" aria-label="Slot 2: Mitraglietta">
+          <span class="inventory-number">2</span>
+          <img class="weapon-pixel" src="images/weapons/smg.png" alt="" aria-hidden="true">
+        </div>
+        <div class="inventory-slot" data-weapon="rifle" aria-label="Slot 3: Fucile d'Assalto">
+          <span class="inventory-number">3</span>
+          <img class="weapon-pixel" src="images/weapons/rifle.png" alt="" aria-hidden="true">
+        </div>
+        <div class="inventory-slot" data-weapon="shotgun" aria-label="Slot 4: Fucile a Pompa">
+          <span class="inventory-number">4</span>
+          <img class="weapon-pixel" src="images/weapons/shotgun.png" alt="" aria-hidden="true">
+        </div>
+        <div class="inventory-slot" data-weapon="dynamite" aria-label="Slot 5: Dinamite">
+          <span class="inventory-number">5</span>
+          <img class="weapon-pixel" src="images/weapons/dynamite.png" alt="" aria-hidden="true">
+        </div>
+    </div>
     <div id="command-console" class="hud-panel" aria-label="Console comandi">
       <div class="console-label">CONSOLE</div>
       <div class="console-input-row">

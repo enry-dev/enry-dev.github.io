@@ -10,7 +10,36 @@ const nearbyHeadlightVehicles = [];
 // a percepire lag. Le ombre restano disattivate apposta (vedi sotto).
 const MAX_ACTIVE_HEADLIGHTS = 5;
 const LOW_PERF_MOBILE = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 900;
+const HUD_UPDATE_INTERVAL = 1 / 30;
+const DAY_NIGHT_CYCLE_SECONDS = 240;
 let headlightsWarmed = false;
+const driftSmokeParticles = [];
+const DRIFT_SMOKE_POOL_SIZE = LOW_PERF_MOBILE ? 36 : 84;
+let driftSmokeTexture = null;
+let driftSmokeTimer = 0;
+let driftSmokeCar = null;
+let driftSmokeRearWheels = [];
+let hudUpdateTimer = 0;
+let lastHudWanted = null;
+let animationFrameId = null;
+const carForwardScratch = new THREE.Vector3();
+const carSideScratch = new THREE.Vector3();
+const playerForwardScratch = new THREE.Vector3();
+const playerRightScratch = new THREE.Vector3();
+const cameraWorldUp = new THREE.Vector3(0, 1, 0);
+const cameraRightScratch = new THREE.Vector3();
+const cameraPivotScratch = new THREE.Vector3();
+const cameraPositionScratch = new THREE.Vector3();
+const cameraLookAtScratch = new THREE.Vector3();
+
+function disposeObjectResources(object, disposeGeometry = true) {
+  object.traverse(part => {
+    if (disposeGeometry && part.geometry) part.geometry.dispose();
+    if (!part.material) return;
+    const materials = Array.isArray(part.material) ? part.material : [part.material];
+    materials.forEach(material => material.dispose());
+  });
+}
 
 function getVehicleDisplaySpeedFactor(vehicleType) {
   if (vehicleType === 'supercar') return 280 / 52;
@@ -88,9 +117,27 @@ function updateCar(dt) {
   if (keys['a']) car.rotation.y += turnRate * dt * speedFactor;
   if (keys['d']) car.rotation.y -= turnRate * dt * speedFactor;
 
-  const dir = new THREE.Vector3(Math.sin(car.rotation.y), 0, Math.cos(car.rotation.y));
-  const nx = car.position.x + dir.x * carSpeed * dt;
-  const nz = car.position.z + dir.z * carSpeed * dt;
+  const steerInput = (keys['a'] ? 1 : 0) - (keys['d'] ? 1 : 0);
+  if (isFlying) {
+    carDriftVelocity.set(0, 0, 0);
+  } else {
+    if (keys['shift'] && steerInput !== 0 && Math.abs(carSpeed) > 4) {
+      carSideScratch.set(Math.cos(car.rotation.y), 0, -Math.sin(car.rotation.y));
+      const lateralAcceleration = -carSpeed * turnRate * speedFactor * steerInput;
+      carDriftVelocity.addScaledVector(carSideScratch, lateralAcceleration * dt);
+    }
+
+    const tireGrip = keys['shift'] ? 0.8 : 4.5;
+    carDriftVelocity.multiplyScalar(Math.exp(-tireGrip * dt));
+    const maxDriftSpeed = 36;
+    if (carDriftVelocity.length() > maxDriftSpeed) {
+      carDriftVelocity.setLength(maxDriftSpeed);
+    }
+  }
+
+  carForwardScratch.set(Math.sin(car.rotation.y), 0, Math.cos(car.rotation.y));
+  const nx = car.position.x + (carForwardScratch.x * carSpeed + carDriftVelocity.x) * dt;
+  const nz = car.position.z + (carForwardScratch.z * carSpeed + carDriftVelocity.z) * dt;
 
   if (!collidesBuildingForVehicle(car, nx, nz)) {
     car.position.x = nx;
@@ -101,6 +148,7 @@ function updateCar(dt) {
     if (Math.abs(carSpeed) > 7) playCrashSound(Math.abs(carSpeed));
     registerBuildingImpact(car, Math.abs(carSpeed));
     carSpeed *= -0.3;
+    carDriftVelocity.multiplyScalar(-0.3);
   }
 
   // limiti mappa
@@ -130,6 +178,7 @@ function updateCar(dt) {
   const speedPct = Math.min(100, (speedKmh / Math.max(1, capKmh)) * 100);
   if (speedGaugeFill) speedGaugeFill.style.width = speedPct + '%';
   document.getElementById('speed-val').textContent = speedKmh;
+  emitDriftSmoke(dt);
 
   // missione: raggiungi il marker
   if (missionMarker && dist2D(car.position, missionMarker.position) < 3.5) {
@@ -139,18 +188,160 @@ function updateCar(dt) {
   }
 }
 
+function createDriftSmokePool() {
+  if (driftSmokeParticles.length) return;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(canvas.width, canvas.height);
+  for (let y = 0; y < canvas.height; y++) {
+    for (let x = 0; x < canvas.width; x++) {
+      const nx = (x + 0.5) / 64 - 1;
+      const ny = (y + 0.5) / 64 - 1;
+      const turbulence =
+        Math.sin(nx * 8 + ny * 4) * 0.13 +
+        Math.sin(ny * 11 - nx * 5) * 0.09 +
+        Math.sin((nx + ny) * 17) * 0.045;
+      const distance = Math.hypot(nx, ny * 1.12) + turbulence;
+      const edge = Math.max(0, Math.min(1, (1.02 - distance) / 0.32));
+      const density = Math.pow(edge, 1.25) * (0.72 + Math.random() * 0.28);
+      const index = (y * canvas.width + x) * 4;
+      const shade = 210 + Math.floor(Math.random() * 36);
+      image.data[index] = shade;
+      image.data[index + 1] = Math.min(255, shade + 2);
+      image.data[index + 2] = Math.min(255, shade + 5);
+      image.data[index + 3] = Math.round(density * 220);
+    }
+  }
+  context.putImageData(image, 0, 0);
+  driftSmokeTexture = new THREE.CanvasTexture(canvas);
+  driftSmokeTexture.encoding = THREE.sRGBEncoding;
+
+  for (let i = 0; i < DRIFT_SMOKE_POOL_SIZE; i++) {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: driftSmokeTexture,
+      color: 0xc8ced2,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false
+    }));
+    sprite.visible = false;
+    sprite.userData.velocity = new THREE.Vector3();
+    sprite.userData.active = false;
+    scene.add(sprite);
+    driftSmokeParticles.push(sprite);
+  }
+}
+
+function emitDriftSmoke(dt) {
+  if (carDriftVelocity.lengthSq() < 0.001) {
+    driftSmokeTimer = 0;
+    return;
+  }
+
+  carForwardScratch.set(Math.sin(car.rotation.y), 0, Math.cos(car.rotation.y));
+  carSideScratch.set(Math.cos(car.rotation.y), 0, -Math.sin(car.rotation.y));
+  const forwardSpeed = carSpeed + carDriftVelocity.dot(carForwardScratch);
+  const lateralSpeed = carDriftVelocity.dot(carSideScratch);
+  const speed = Math.hypot(forwardSpeed, lateralSpeed);
+  const slipAngle = Math.atan2(Math.abs(lateralSpeed), Math.max(1, Math.abs(forwardSpeed)));
+  const speedFactor = Math.max(0, Math.min(1, (speed - 7) / 15));
+  const intensity = Math.max(0, Math.min(1, (slipAngle - 0.12) / 0.55)) * speedFactor;
+
+  if (intensity <= 0.02 || car.position.y > 1.5) {
+    driftSmokeTimer = 0;
+    return;
+  }
+
+  createDriftSmokePool();
+  if (driftSmokeCar !== car) {
+    driftSmokeCar = car;
+    driftSmokeRearWheels = (car.userData.wheels || [])
+      .filter(wheel => wheel.parent && wheel.parent.position.z < 0)
+      .sort((a, b) => a.parent.position.z - b.parent.position.z)
+      .slice(0, 2);
+  }
+  const rearWheels = driftSmokeRearWheels;
+  if (rearWheels.length < 2) return;
+
+  const interval = 0.09 - intensity * 0.06;
+  const activeLimit = graphicsQuality === 'low'
+    ? Math.min(36, DRIFT_SMOKE_POOL_SIZE)
+    : graphicsQuality === 'medium' ? Math.min(60, DRIFT_SMOKE_POOL_SIZE) : DRIFT_SMOKE_POOL_SIZE;
+  driftSmokeTimer -= dt;
+  while (driftSmokeTimer <= 0) {
+    rearWheels.forEach(wheel => {
+      let particle = null;
+      for (let i = 0; i < activeLimit; i++) {
+        if (!driftSmokeParticles[i].userData.active) {
+          particle = driftSmokeParticles[i];
+          break;
+        }
+      }
+      if (!particle) return;
+
+      wheel.getWorldPosition(particle.position);
+      particle.position.y = Math.max(0.42, particle.position.y);
+      const data = particle.userData;
+      data.active = true;
+      data.age = 0;
+      data.life = 1.35 + intensity * 0.8 + Math.random() * 0.4;
+      data.startSize = 0.55 + Math.random() * 0.3;
+      data.endSize = 2.2 + intensity * 2.7;
+      data.opacity = 0.28 + intensity * 0.32;
+      data.phase = Math.random() * Math.PI * 2;
+      data.velocity.set(
+        (carForwardScratch.x * forwardSpeed + carSideScratch.x * lateralSpeed) * 0.35 + (Math.random() - 0.5) * 0.8,
+        0.5 + Math.random() * 0.65,
+        (carForwardScratch.z * forwardSpeed + carSideScratch.z * lateralSpeed) * 0.35 + (Math.random() - 0.5) * 0.8
+      );
+      particle.material.opacity = data.opacity;
+      particle.scale.set(data.startSize, data.startSize, 1);
+      particle.visible = true;
+    });
+    driftSmokeTimer += interval;
+  }
+}
+
+function updateDriftSmoke(dt) {
+  driftSmokeParticles.forEach(particle => {
+    const data = particle.userData;
+    if (!data.active) return;
+
+    data.age += dt;
+    const progress = Math.min(1, data.age / data.life);
+    data.velocity.y += 0.5 * dt;
+    data.velocity.x += Math.sin(clock.elapsedTime * 2.2 + data.phase) * dt * 0.35;
+    data.velocity.z += Math.cos(clock.elapsedTime * 1.9 + data.phase) * dt * 0.35;
+    data.velocity.x *= Math.exp(-0.65 * dt);
+    data.velocity.z *= Math.exp(-0.65 * dt);
+    particle.position.addScaledVector(data.velocity, dt);
+
+    const growth = progress * (2 - progress);
+    const size = data.startSize + (data.endSize - data.startSize) * growth;
+    particle.scale.set(size, size, 1);
+    const fadeIn = Math.min(1, progress * 8);
+    particle.material.opacity = data.opacity * fadeIn * Math.pow(1 - progress, 1.65);
+    if (progress >= 1) {
+      data.active = false;
+      particle.visible = false;
+    }
+  });
+}
+
 function updatePlayerFoot(dt) {
   const moveSpeed = keys['shift'] ? 7 : 4;
   player.rotation.y = yaw; // il personaggio guarda sempre dove punta il mirino
 
-  const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
-  const right = new THREE.Vector3(Math.sin(yaw + Math.PI / 2), 0, Math.cos(yaw + Math.PI / 2));
+  playerForwardScratch.set(Math.sin(yaw), 0, Math.cos(yaw));
+  playerRightScratch.set(Math.sin(yaw + Math.PI / 2), 0, Math.cos(yaw + Math.PI / 2));
 
   let mvx = 0, mvz = 0;
-  if (keys['w']) {mvx += forward.x; mvz += forward.z;}
-  if (keys['s']) {mvx -= forward.x; mvz -= forward.z;}
-  if (keys['a']) {mvx += right.x; mvz += right.z;}
-  if (keys['d']) {mvx -= right.x; mvz -= right.z;}
+  if (keys['w']) {mvx += playerForwardScratch.x; mvz += playerForwardScratch.z;}
+  if (keys['s']) {mvx -= playerForwardScratch.x; mvz -= playerForwardScratch.z;}
+  if (keys['a']) {mvx += playerRightScratch.x; mvz += playerRightScratch.z;}
+  if (keys['d']) {mvx -= playerRightScratch.x; mvz -= playerRightScratch.z;}
 
   const len = Math.sqrt(mvx * mvx + mvz * mvz);
   if (len > 0) {mvx /= len; mvz /= len;}
@@ -201,6 +392,7 @@ function updateBullets(dt) {
     bullets[i].life -= dt;
     if (bullets[i].life <= 0) {
       scene.remove(bullets[i].mesh);
+      disposeObjectResources(bullets[i].mesh);
       bullets.splice(i, 1);
     }
   }
@@ -225,24 +417,28 @@ function updateCamera(dt) {
     Math.cos(yaw) * Math.cos(pitch)
   ).normalize();
 
-  const worldUp = new THREE.Vector3(0, 1, 0);
-  const right = new THREE.Vector3().crossVectors(aimDir, worldUp).normalize();
+  cameraRightScratch.crossVectors(aimDir, cameraWorldUp).normalize();
 
-  const pivot = target.position.clone();
-  pivot.y += height;
+  cameraPivotScratch.copy(target.position);
+  cameraPivotScratch.y += height;
 
   // scarto laterale "da spalla": la camera si sposta di lato così il personaggio
   // non ti blocca più la visuale del mirino, come nelle sparatutto in 3ª persona
   const shoulderOffset = mode === 'car' ? 0.15 : 0.9;
-  const basePos = pivot.clone()
-    .addScaledVector(right, shoulderOffset)
-    .addScaledVector(aimDir, -dist);
+  const viewDirection = cameraFrontView ? 1 : -1;
+  cameraPositionScratch.copy(cameraPivotScratch)
+    .addScaledVector(cameraRightScratch, shoulderOffset)
+    .addScaledVector(aimDir, dist * viewDirection);
 
-  camera.position.lerp(basePos, Math.min(1, dt * 10));
+  camera.position.lerp(cameraPositionScratch, Math.min(1, dt * 10));
 
-  // guarda avanti parallelamente alla direzione di mira, non torna verso il personaggio
-  const lookAt = camera.position.clone().addScaledVector(aimDir, 20);
-  camera.lookAt(lookAt);
+  if (cameraFrontView) {
+    cameraLookAtScratch.copy(cameraPivotScratch);
+    cameraLookAtScratch.y += 0.8;
+  } else {
+    cameraLookAtScratch.copy(camera.position).addScaledVector(aimDir, 20);
+  }
+  camera.lookAt(cameraLookAtScratch);
 
   // zoom centrale quando si mira: riduce il campo visivo (effetto mirino/binocolo)
   const targetFov = aiming ? 32 : 65;
@@ -253,17 +449,18 @@ function updateCamera(dt) {
 function updateHUD() {
   document.getElementById('health-fill').style.width = Math.max(0, state.health) + '%';
   document.getElementById('money').textContent = '$ ' + Math.floor(state.money).toLocaleString('it-IT');
-  let starsHTML = '';
-  for (let i = 0; i < Math.max(MAX_STARS, state.wanted); i++) {
-    starsHTML += `<span class="${i < state.wanted ? 'star-on' : 'star-off'}">★</span>`;
+  if (lastHudWanted !== state.wanted) {
+    let starsHTML = '';
+    for (let i = 0; i < Math.max(MAX_STARS, state.wanted); i++) {
+      starsHTML += `<span class="${i < state.wanted ? 'star-on' : 'star-off'}">★</span>`;
+    }
+    document.getElementById('stars').innerHTML = starsHTML;
+    lastHudWanted = state.wanted;
   }
-  document.getElementById('stars').innerHTML = starsHTML;
   const gameMinutes = Math.floor(((dayTime * 24 + 6) % 24) * 60);
   const gameHours = Math.floor(gameMinutes / 60);
   const minutePart = gameMinutes % 60;
   document.getElementById('game-time').textContent = `${String(gameHours).padStart(2, '0')}:${String(minutePart).padStart(2, '0')}`;
-  updateAmmoHUD();
-
   const speedWrap = document.getElementById('speed-wrap');
   const carStatus = document.getElementById('car-status');
   if (mode === 'car') {
@@ -279,8 +476,6 @@ function updateHUD() {
     speedWrap.style.display = 'none';
     carStatus.style.display = 'none';
   }
-
-  updateDebugPanel();
 }
 
 let debugLastTime = performance.now();
@@ -292,12 +487,11 @@ function updateDebugPanel() {
   const now = performance.now();
   debugFrameCount++;
   const elapsed = now - debugLastTime;
-  if (elapsed >= 500) {
-    debugFps = Math.round(debugFrameCount * 1000 / elapsed);
-    debugFrameMs = elapsed / debugFrameCount;
-    debugFrameCount = 0;
-    debugLastTime = now;
-  }
+  if (elapsed < HUD_UPDATE_INTERVAL * 1000) return;
+  debugFps = Math.round(debugFrameCount * 1000 / elapsed);
+  debugFrameMs = elapsed / debugFrameCount;
+  debugFrameCount = 0;
+  debugLastTime = now;
 
   const target = mode === 'car' ? car : player;
   const x = target ? target.position.x.toFixed(1) : '0.0';
@@ -330,8 +524,7 @@ function showToast(msg) {
 }
 
 function updateDayNight(dt) {
-  dayTime += dt * 0.004; // ciclo giorno/notte rallentato
-  if (dayTime > 1) dayTime -= 1;
+  dayTime = (dayTime + dt / DAY_NIGHT_CYCLE_SECONDS) % 1;
   const angle = dayTime * Math.PI * 2;
   const radius = 300;
   sun.position.set(Math.cos(angle) * radius, Math.sin(angle) * radius + 40, 60);
@@ -351,7 +544,7 @@ function updateDayNight(dt) {
   // --- FIX LAG FARI ---
   // headlightIntensity si aggiorna comunque ogni frame (per transizione fluida),
   // ma il resto (colore bulb, distanza, sort) è throttlato/condizionato.
-  if (LOW_PERF_MOBILE) {
+  if (LOW_PERF_MOBILE || graphicsQuality === 'low') {
     worldVehicles.forEach(vehicle => {
       if (vehicle.userData.headlight) {
         vehicle.userData.headlight.visible = false;
@@ -430,6 +623,90 @@ function updateDayNight(dt) {
   sunMesh.material.color.setHex(daylight > 0.15 ? 0xfff2c0 : 0xdfe6ff);
 }
 
+function drawShopMarker(ctx, label, x, y) {
+  ctx.save();
+  ctx.fillStyle = '#ffd34d';
+  ctx.strokeStyle = '#201d16';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#302819';
+  ctx.strokeStyle = '#302819';
+
+  if (label === 'BAR') {
+    ctx.fillRect(x - 3, y - 2, 5, 5);
+    ctx.beginPath();
+    ctx.arc(x + 2.4, y - 0.5, 1.5, -Math.PI / 2, Math.PI / 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 1.5, y - 3.2);
+    ctx.lineTo(x - 1.5, y - 4.5);
+    ctx.moveTo(x + 1, y - 3.2);
+    ctx.lineTo(x + 1, y - 4.5);
+    ctx.stroke();
+  } else if (label === 'MARKET') {
+    ctx.beginPath();
+    ctx.moveTo(x - 3.5, y - 1.5);
+    ctx.lineTo(x + 3.5, y - 1.5);
+    ctx.lineTo(x + 2.8, y + 4);
+    ctx.lineTo(x - 2.8, y + 4);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 1.5, y - 1.5);
+    ctx.lineTo(x - 1, y - 3.8);
+    ctx.lineTo(x + 1, y - 3.8);
+    ctx.lineTo(x + 1.5, y - 1.5);
+    ctx.stroke();
+  } else if (label === 'FARMACIA') {
+    ctx.fillRect(x - 1.5, y - 4, 3, 8);
+    ctx.fillRect(x - 4, y - 1.5, 8, 3);
+  } else if (label === 'PIZZERIA') {
+    ctx.fillStyle = '#a94435';
+    ctx.beginPath();
+    ctx.moveTo(x - 4, y - 4);
+    ctx.lineTo(x + 4, y - 2);
+    ctx.lineTo(x + 1, y + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f6df92';
+    [[-1.5, -1.5], [1, -0.5], [0, 1.5]].forEach(([dx, dy]) => {
+      ctx.beginPath();
+      ctx.arc(x + dx, y + dy, 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (label === 'PANETTERIA') {
+    ctx.fillStyle = '#b77b35';
+    ctx.beginPath();
+    ctx.ellipse(x, y + 0.5, 4, 2.7, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 1.7, y - 1);
+    ctx.lineTo(x - 0.8, y + 0.2);
+    ctx.moveTo(x + 0.5, y - 1.5);
+    ctx.lineTo(x + 1.4, y - 0.3);
+    ctx.stroke();
+  } else if (label === 'OFFICINA') {
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(x, y, 2.4, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let tooth = 0; tooth < 8; tooth++) {
+      const angle = tooth * Math.PI / 4;
+      ctx.beginPath();
+      ctx.moveTo(x + Math.cos(angle) * 3, y + Math.sin(angle) * 3);
+      ctx.lineTo(x + Math.cos(angle) * 4.3, y + Math.sin(angle) * 4.3);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
 function drawMinimap() {
   const canvas = document.getElementById('minimap');
   const ctx = canvas.getContext('2d');
@@ -437,11 +714,11 @@ function drawMinimap() {
   ctx.fillStyle = '#0b3d1a';
   ctx.fillRect(0, 0, W, H);
 
-  const scale = W / (BLOCKS * BLOCK_SIZE * 1.4);
+  const scale = W / (BLOCKS * BLOCK_SIZE * 1.5);
   const target = mode === 'car' ? car.position : player.position;
 
   function toMap(x, z) {
-    return [W / 2 + (x - target.x) * scale, H / 2 + (z - target.z) * scale];
+    return [W / 2 + x * scale, H / 2 + z * scale];
   }
 
   // strade
@@ -462,6 +739,33 @@ function drawMinimap() {
     ctx.beginPath(); ctx.arc(mx, my, 5, 0, Math.PI * 2); ctx.fill();
   }
 
+  mapLocations.forEach(location => {
+    const [x, y] = toMap(location.x, location.z);
+    if (location.type === 'station') {
+      ctx.fillStyle = '#2469c8';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, y - 8);
+      ctx.lineTo(x + 7, y - 5);
+      ctx.lineTo(x + 6, y + 2);
+      ctx.lineTo(x, y + 8);
+      ctx.lineTo(x - 6, y + 2);
+      ctx.lineTo(x - 7, y - 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 9px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('P', x, y);
+      return;
+    }
+
+    drawShopMarker(ctx, location.label, x, y);
+  });
+
   // polizia
   ctx.fillStyle = '#3b7bff';
   policeCars.forEach(p => {
@@ -474,14 +778,13 @@ function drawMinimap() {
     ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
   });
 
-  // player (freccia verde al centro)
+  // player
   const heading = mode === 'car' ? car.rotation.y : player.rotation.y;
   const directionX = Math.sin(heading);
   const directionY = Math.cos(heading);
   const sideX = directionY;
   const sideY = -directionX;
-  const centerX = W / 2;
-  const centerY = H / 2;
+  const [centerX, centerY] = toMap(target.x, target.z);
   ctx.fillStyle = '#33ff77';
   ctx.beginPath();
   ctx.moveTo(centerX + directionX * 8, centerY + directionY * 8);
@@ -503,7 +806,7 @@ function doArrest() {
   state.wanted = 0;
   policeCars.forEach(p => removePoliceUnit(p));
   policeCars = [];
-  car.position.copy(CAR_SPAWN); car.rotation.y = 0; carSpeed = 0;
+  car.position.copy(CAR_SPAWN); car.rotation.y = 0; carSpeed = 0; carDriftVelocity.set(0, 0, 0);
   player.position.copy(PLAYER_HOME); yaw = Math.PI; pitch = 0.08;
   mode = 'foot'; updatePlayerVisibility();
   document.getElementById('mode-badge').textContent = 'A PIEDI';
@@ -523,15 +826,18 @@ function checkBusted() {
 // MAIN LOOP
 // ---------------------------------------------------------------------
 function animate() {
-  requestAnimationFrame(animate);
+  animationFrameId = null;
+  if (!running || paused) return;
+
   const dt = Math.min(0.05, clock.getDelta());
-  if (!running || paused) {renderer.render(scene, camera); return;}
+  animationFrameId = requestAnimationFrame(animate);
 
   updateDayNight(dt);
 
   if (mode === 'car') updateCar(dt);
   else updatePlayerFoot(dt);
 
+  updateDriftSmoke(dt);
   updateAutoFire(dt);
   worldVehicles.forEach(v => updateVehicleDoors(v, dt));
   updateTraffic(dt);
@@ -544,14 +850,27 @@ function animate() {
   removeDestroyedVehicles();
   updateCoins(dt);
   updateBullets(dt);
+  updateDynamites(dt);
+  updateExplosionEffects(dt);
   updateWantedDecay();
   updateSiren(dt);
   updateCamera(dt);
-  updateHUD();
-  drawMinimap();
+  updateDebugPanel();
+  hudUpdateTimer += dt;
+  if (hudUpdateTimer >= HUD_UPDATE_INTERVAL) {
+    hudUpdateTimer %= HUD_UPDATE_INTERVAL;
+    updateHUD();
+    drawMinimap();
+  }
   checkBusted();
 
   renderer.render(scene, camera);
+}
+
+function startAnimationLoop() {
+  if (animationFrameId === null && running && !paused) {
+    animationFrameId = requestAnimationFrame(animate);
+  }
 }
 
 function syncPauseButton() {
@@ -576,6 +895,8 @@ function togglePause(forceState) {
     document.getElementById('scope-vignette').classList.remove('active');
     updatePlayerVisibility();
   } else {
+    clock.getDelta();
+    startAnimationLoop();
     if (renderer && document.pointerLockElement !== renderer.domElement && renderer.domElement.requestPointerLock) {
       const lockRequest = renderer.domElement.requestPointerLock();
       if (lockRequest && lockRequest.catch) lockRequest.catch(() => {});
@@ -612,10 +933,18 @@ startButton.addEventListener('click', () => {
   document.getElementById('start-overlay').style.display = 'none';
   document.getElementById('hud').style.display = 'block';
   document.body.classList.add('playing');
+  clock.start();
+  dayTime = 0;
+  hudUpdateTimer = 0;
+  debugLastTime = performance.now();
+  debugFrameCount = 0;
   updateDayNight(0);
+  updateHUD();
+  drawMinimap();
   renderer.render(scene, camera);
   running = true;
   paused = false;
+  startAnimationLoop();
   initAudio();
   GameAudio.resume();
   updateCrosshairShape(WEAPONS[currentWeapon].crosshair);

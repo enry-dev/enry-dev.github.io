@@ -419,6 +419,7 @@
       left: 50%;
       bottom: 48px;
       transform: translateX(-50%);
+      display: none;
       width: min(760px, calc(100vw - 32px));
       padding: 10px 14px 12px;
       background: rgba(8, 10, 18, 0.78);
@@ -426,6 +427,63 @@
       box-shadow: 0 0 24px rgba(0, 0, 0, 0.45), inset 0 0 14px rgba(47, 230, 255, 0.08);
       pointer-events: auto;
       z-index: 18;
+    }
+
+    #command-console.console-visible {
+      display: block;
+    }
+
+    #inventory-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      display: flex;
+      gap: 6px;
+      transform: translateX(-50%);
+      padding: 6px;
+      pointer-events: none;
+      z-index: 18;
+    }
+
+    .inventory-slot {
+      display: flex;
+      position: relative;
+      align-items: center;
+      justify-content: center;
+      width: 64px;
+      height: 64px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: rgba(8, 10, 18, 0.78);
+      color: rgba(255, 255, 255, 0.7);
+      font: 600 12px Consolas, 'Courier New', monospace;
+      box-shadow: inset 0 0 14px rgba(47, 230, 255, 0.06);
+    }
+
+    .inventory-slot.is-active {
+      border: 3px solid var(--neon-cyan);
+      box-shadow: 0 0 12px rgba(47, 230, 255, 0.65), inset 0 0 14px rgba(47, 230, 255, 0.16);
+      color: #fff;
+    }
+
+    .inventory-slot-empty {
+      color: rgba(255, 255, 255, 0.28);
+      opacity: 0.7;
+    }
+
+    .inventory-number {
+      position: absolute;
+      top: 4px;
+      left: 6px;
+      font-size: 9px;
+      opacity: 0.7;
+    }
+
+    .weapon-pixel {
+      display: block;
+      width: 54px;
+      height: 44px;
+      object-fit: contain;
+      image-rendering: pixelated;
     }
 
     .console-label {
@@ -1206,6 +1264,41 @@
       color: #aaa;
       font-size: 12px;
       line-height: 1.5;
+    }
+
+    .pause-quality {
+      margin: 0 0 18px;
+      text-align: left;
+      padding: 12px;
+      border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(255,255,255,0.02);
+    }
+
+    .pause-quality label {
+      display: block;
+      margin-bottom: 8px;
+      font-size: 9px;
+      letter-spacing: 2px;
+      color: #d7d7d7;
+      line-height: 1.4;
+    }
+
+    .pause-quality select {
+      width: 100%;
+      min-height: 38px;
+      border: 1px solid rgba(255,255,255,0.35);
+      border-radius: 0;
+      padding: 8px 10px;
+      background: #111;
+      color: #fff;
+      cursor: pointer;
+      font: 700 12px Consolas, 'Courier New', monospace;
+      letter-spacing: 1px;
+    }
+
+    .pause-quality select:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: 2px;
     }
 
     .pause-sensitivity {

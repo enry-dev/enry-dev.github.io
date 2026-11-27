@@ -151,9 +151,115 @@ function updateDeathAnimations(dt) {
     });
 
     if (animation.age >= animation.duration) {
-      animation.fragments.forEach(fragment => scene.remove(fragment.mesh));
+      animation.fragments.forEach(fragment => {
+        scene.remove(fragment.mesh);
+        disposeObjectResources(fragment.mesh, false);
+      });
       deathAnimations.splice(i, 1);
     }
+  }
+}
+
+function buildPlayer() {
+  player = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({color: 0x2255cc});
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.2, 10), bodyMat);
+  body.position.y = 1.0; body.castShadow = true;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 10), new THREE.MeshStandardMaterial({color: 0xffd9b3}));
+  head.position.y = 1.85; head.castShadow = true;
+  player.add(body, head);
+  addHumanoidLimbs(player, bodyMat, 1.2);
+  addSimpleFace(player, 1.85, 1.12);
+  player.position.copy(PLAYER_HOME);
+  scene.add(player);
+  updatePlayerWeaponMesh();
+}
+
+function createPlayerWeaponMesh(weaponKey) {
+  const weapon = new THREE.Group();
+  const bodyMaterial = new THREE.MeshStandardMaterial({color: 0x252a30, metalness: 0.7, roughness: 0.3});
+  const darkMaterial = new THREE.MeshStandardMaterial({color: 0x080a0c, metalness: 0.85, roughness: 0.2});
+  const gripMaterial = new THREE.MeshStandardMaterial({color: 0x15191d, roughness: 0.8});
+  const redMaterial = new THREE.MeshStandardMaterial({color: 0xb51f2a, roughness: 0.5});
+
+  const box = (size, position, material = bodyMaterial) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
+    mesh.position.set(...position);
+    mesh.castShadow = true;
+    weapon.add(mesh);
+    return mesh;
+  };
+  const barrel = (radius, length, position, material = darkMaterial) => {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 8), material);
+    mesh.rotation.x = Math.PI / 2;
+    mesh.position.set(...position);
+    mesh.castShadow = true;
+    weapon.add(mesh);
+    return mesh;
+  };
+
+  if (weaponKey === 'pistol') {
+    box([0.24, 0.22, 0.42], [0, 0.08, 0.05]);
+    box([0.16, 0.34, 0.18], [0, -0.17, -0.08], gripMaterial);
+    box([0.18, 0.12, 0.28], [0, 0.1, 0.39], darkMaterial);
+  } else if (weaponKey === 'smg') {
+    box([0.3, 0.25, 0.55], [0, 0.1, 0.05]);
+    box([0.2, 0.4, 0.22], [0, -0.2, -0.08], gripMaterial);
+    barrel(0.06, 0.5, [0, 0.1, 0.54]);
+    box([0.15, 0.22, 0.18], [0, -0.08, 0.26], gripMaterial);
+  } else if (weaponKey === 'rifle') {
+    box([0.28, 0.24, 0.68], [0, 0.1, 0.02]);
+    box([0.2, 0.42, 0.22], [0, -0.22, -0.1], gripMaterial);
+    barrel(0.045, 0.82, [0, 0.1, 0.76]);
+    box([0.16, 0.22, 0.18], [0, -0.11, 0.32], gripMaterial);
+    box([0.18, 0.1, 0.24], [0, 0.27, 0.02], darkMaterial);
+  } else if (weaponKey === 'shotgun') {
+    box([0.32, 0.26, 0.48], [0, 0.1, 0]);
+    box([0.22, 0.42, 0.24], [0, -0.22, -0.08], gripMaterial);
+    barrel(0.08, 0.9, [0, 0.1, 0.62]);
+    box([0.24, 0.2, 0.26], [0, -0.02, 0.3], gripMaterial);
+  } else if (weaponKey === 'dynamite') {
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.58, 8), redMaterial);
+    body.rotation.z = Math.PI / 2;
+    body.castShadow = true;
+    weapon.add(body);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.08, 8), darkMaterial);
+    band.rotation.z = Math.PI / 2;
+    band.position.x = -0.15;
+    band.castShadow = true;
+    weapon.add(band);
+    const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.16, 6), gripMaterial);
+    fuse.position.set(-0.3, 0.11, 0);
+    fuse.rotation.z = Math.PI / 2;
+    fuse.castShadow = true;
+    weapon.add(fuse);
+  }
+
+  const muzzlePositions = {
+    pistol: [0, 0.1, 0.56],
+    smg: [0, 0.1, 0.8],
+    rifle: [0, 0.1, 1.18],
+    shotgun: [0, 0.1, 1.08],
+    dynamite: [0, 0.11, 0.3]
+  };
+  weapon.userData.muzzlePosition = new THREE.Vector3(...muzzlePositions[weaponKey]);
+  weapon.position.set(0, 0.18, 0.08);
+  weapon.rotation.set(0, 0, 0);
+  weapon.userData.weaponKey = weaponKey;
+  return weapon;
+}
+
+function updatePlayerWeaponMesh() {
+  if (!player) return;
+  if (player.userData.weaponMesh && player.userData.weaponMesh.parent) {
+    player.userData.weaponMesh.parent.remove(player.userData.weaponMesh);
+  }
+  player.userData.weaponMesh = createPlayerWeaponMesh(currentWeapon);
+  const leftHand = player.userData.limbs && player.userData.limbs.leftHand;
+  if (leftHand) {
+    leftHand.add(player.userData.weaponMesh);
+  } else {
+    player.add(player.userData.weaponMesh);
   }
 }
 

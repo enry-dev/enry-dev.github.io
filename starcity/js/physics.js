@@ -17,32 +17,27 @@ function collidesBuilding(x, z, margin) {
 // prova a muoversi da (px,pz) di (dx,dz); se sbatte contro un palazzo, scivola
 // lungo la parete invece di fermarsi di scatto (così nessuno attraversa i muri)
 function collidesBuildingForVehicle(vehicle, x, z) {
-  const axes = getVehicleAxes(vehicle);
-  const testAxes = [axes.forward, axes.side, {x: 1, z: 0}, {x: 0, z: 1}];
+  const sin = Math.sin(vehicle.rotation.y);
+  const cos = Math.cos(vehicle.rotation.y);
+  const halfWidth = vehicle.userData.vehicleType === 'closedTruck' ? 1.7 : VEHICLE_HALF_WIDTH;
+  const halfLength = vehicle.userData.vehicleType === 'closedTruck' ? 4.8 : VEHICLE_HALF_LENGTH;
+  const projectionX = halfWidth * Math.abs(cos) + halfLength * Math.abs(sin);
+  const projectionZ = halfWidth * Math.abs(sin) + halfLength * Math.abs(cos);
 
   for (const building of buildingsAABB) {
     const buildingTop = Number.isFinite(building.maxY) ? building.maxY : 3.2;
     if (vehicle.userData.flyEnabled && vehicle.position.y > buildingTop + 0.5) continue;
 
-    const buildingCenter = {
-      x: (building.minX + building.maxX) / 2,
-      z: (building.minZ + building.maxZ) / 2
-    };
-    const buildingHalf = {
-      x: (building.maxX - building.minX) / 2,
-      z: (building.maxZ - building.minZ) / 2
-    };
-    const delta = {x: x - buildingCenter.x, z: z - buildingCenter.z};
-    let overlaps = true;
-    for (const axis of testAxes) {
-      const vehicleProjection = projectVehicle(vehicle, axis);
-      const buildingProjection = buildingHalf.x * Math.abs(axis.x) + buildingHalf.z * Math.abs(axis.z);
-      if (Math.abs(delta.x * axis.x + delta.z * axis.z) > vehicleProjection + buildingProjection) {
-        overlaps = false;
-        break;
-      }
-    }
-    if (overlaps) return true;
+    const halfX = (building.maxX - building.minX) / 2;
+    const halfZ = (building.maxZ - building.minZ) / 2;
+    const deltaX = x - (building.minX + building.maxX) / 2;
+    const deltaZ = z - (building.minZ + building.maxZ) / 2;
+
+    if (Math.abs(deltaX * sin + deltaZ * cos) > halfLength + halfX * Math.abs(sin) + halfZ * Math.abs(cos)) continue;
+    if (Math.abs(deltaX * cos - deltaZ * sin) > halfWidth + halfX * Math.abs(cos) + halfZ * Math.abs(sin)) continue;
+    if (Math.abs(deltaX) > projectionX + halfX) continue;
+    if (Math.abs(deltaZ) > projectionZ + halfZ) continue;
+    return true;
   }
   return false;
 }
@@ -193,7 +188,12 @@ function getVehicleOverlap(a, b) {
 // stima la velocità "guidata" attuale di un veicolo (non il knockback residuo)
 function getVehicleVelocity(v) {
   if (v === car) {
-    if (mode === 'car') return {x: Math.sin(car.rotation.y) * carSpeed, z: Math.cos(car.rotation.y) * carSpeed};
+    if (mode === 'car') {
+      return {
+        x: Math.sin(car.rotation.y) * carSpeed + carDriftVelocity.x,
+        z: Math.cos(car.rotation.y) * carSpeed + carDriftVelocity.z
+      };
+    }
     return {x: 0, z: 0};
   }
   if (v.userData.hasDriver && v.userData.waypoint) {
@@ -250,6 +250,8 @@ function resolveVehicleCollisions(dt) {
       const pushB = overlap * (massA / totalMass);
       a.position.x -= nx * pushA; a.position.z -= nz * pushA;
       b.position.x += nx * pushB; b.position.z += nz * pushB;
+      a.userData.needsBuildingRecovery = true;
+      b.userData.needsBuildingRecovery = true;
 
       // rimbalzo fisico in base alla velocità d'impatto lungo la normale
       const velA = getVehicleVelocity(a), velB = getVehicleVelocity(b);
@@ -298,7 +300,10 @@ function resolveVehicleCollisions(dt) {
     } else {
       v.userData.vx = 0; v.userData.vz = 0;
     }
-    recoverVehicleFromBuilding(v);
+    if (v.userData.needsBuildingRecovery) {
+      v.userData.needsBuildingRecovery = false;
+      recoverVehicleFromBuilding(v);
+    }
   }
 }
 

@@ -44,6 +44,15 @@ function setupMouseLook() {
     pitch = Math.max(-1.3, Math.min(1.3, pitch));
   });
 
+  document.addEventListener('wheel', e => {
+    if (!running || paused || e.target.closest('#command-console')) return;
+    e.preventDefault();
+    const currentIndex = WEAPON_ORDER.indexOf(currentWeapon);
+    const direction = e.deltaY > 0 ? 1 : -1;
+    const nextIndex = (currentIndex + direction + WEAPON_ORDER.length) % WEAPON_ORDER.length;
+    switchWeapon(WEAPON_ORDER[nextIndex]);
+  }, {passive: false});
+
   document.addEventListener('mousedown', e => {
     if (!running) return;
     if (e.target.closest('#pause-overlay')) return;
@@ -89,6 +98,11 @@ function updateTouchSensitivityUI() {
   if (!range || !value) return;
   touchMoveSensitivity = Number(range.value);
   value.textContent = `${touchMoveSensitivity.toFixed(1)}x`;
+}
+
+function togglePlayerView() {
+  cameraFrontView = !cameraFrontView;
+  showToast(cameraFrontView ? 'Vista frontale' : 'Vista posteriore');
 }
 
 // FIX #3: costante di deadzone unica, condivisa tra il calcolo
@@ -384,11 +398,18 @@ function switchWeapon(key) {
     currentWeapon = key;
     playWeaponSwitchSound();
     document.getElementById('weapon-label').textContent = WEAPONS[key].name;
+    updateWeaponInventory();
     updatePlayerWeaponMesh();
     updateAmmoHUD();
     updateCrosshairShape(WEAPONS[key].crosshair);
     showToast('Arma: ' + WEAPONS[key].name);
   }
+}
+
+function updateWeaponInventory() {
+  document.querySelectorAll('#inventory-bar .inventory-slot[data-weapon]').forEach(slot => {
+    slot.classList.toggle('is-active', slot.dataset.weapon === currentWeapon);
+  });
 }
 
 function updateAmmoHUD() {

@@ -40,14 +40,14 @@ function spawnPoliceCar(candidateFactory = null) {
   g.userData.speedMult = 1;
   g.userData.collisionCooldown = 0;
 
-  const refPos = mode === 'car' ? car.position : player.position;
-  const spawn = findSafeVehiclePosition(g, candidateFactory || (() => {
-    const angle = Math.random() * Math.PI * 2;
-    const dist = 60 + Math.random() * 30;
+  const spawn = findSafeVehiclePosition(g, candidateFactory || (attempt => {
+    const parkingSlot = policeCars.length + attempt;
+    const column = parkingSlot % 5;
+    const row = Math.floor(parkingSlot / 5);
     return {
-      x: refPos.x + Math.cos(angle) * dist,
-      z: refPos.z + Math.sin(angle) * dist,
-      rot: angle + Math.PI
+      x: POLICE_STATION_POSITION.x + (column - 2) * 6,
+      z: POLICE_STATION_POSITION.z + 3 - row * 6,
+      rot: Math.PI
     };
   }));
   if (!spawn) return;

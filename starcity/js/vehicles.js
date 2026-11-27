@@ -1,17 +1,218 @@
-// PORTIERE DEI VEICOLI (apertura/chiusura animata)
+// =====================================================================
+// VEICOLI v2
 // ---------------------------------------------------------------------
-function createDoors(bw, height, length, doorColor) {
+// Novita':
+//  - 4 tipi di auto (sedan, hatch, suv, supercar) + camion, con abitacolo
+//    sagomato (parabrezza/lunotto inclinati), vetri semitrasparenti,
+//    cerchi con razze, fari, fanali, targhe, specchietti, parafanghi
+//  - materiali e geometrie condivisi (molto meno carico su CPU/GPU)
+//  - ruote che girano nel verso giusto + sterzo sulle ruote anteriori
+//  - rollio/beccheggio della carrozzeria (updateVehicleDynamics)
+//  - portiere con molla (apertura/chiusura morbida)
+//  - sistema di danni a vita (health): carrozzeria che si annerisce,
+//    fumo, scintille, fuoco, esplosione e relitto carbonizzato
+//  - traffico piu' intelligente: accelera/frena, rallenta in curva,
+//    frena davanti a veicoli e pedoni, esce dagli incastri in retro,
+//    va in panico (panicVehicle)
+//  - luci dei freni e fari accendibili (setVehicleHeadlights / Brake)
+//
+// NOTA: le funzioni del giocatore a piedi (buildPlayer,
+// createPlayerWeaponMesh, updatePlayerWeaponMesh) NON sono in questo file:
+// lasciale come sono nel tuo codice.
+// =====================================================================
+
+const TRAFFIC_BRAKES_FOR_PEDESTRIANS = true; // false = le auto non si fermano per i pedoni
+
+let VEHICLE_ASSETS = null;
+const _boxCache = {};
+const _planeCache = {};
+
+function vBox(w, h, d) {
+  const k = w + ',' + h + ',' + d;
+  return _boxCache[k] || (_boxCache[k] = new THREE.BoxGeometry(w, h, d));
+}
+
+function vPlane(w, h) {
+  const k = w + ',' + h;
+  return _planeCache[k] || (_planeCache[k] = new THREE.PlaneGeometry(w, h));
+}
+
+// scorciatoia: box dentro un parent
+function vb(parent, mat, w, h, d, x, y, z, shadow = true) {
+  const m = new THREE.Mesh(vBox(w, h, d), mat);
+  m.position.set(x, y, z);
+  m.castShadow = shadow;
+  parent.add(m);
+  return m;
+}
+
+function getVehicleAssets() {
+  if (VEHICLE_ASSETS) return VEHICLE_ASSETS;
+  const std = (color, metalness, roughness) =>
+    new THREE.MeshStandardMaterial({color, metalness, roughness});
+  VEHICLE_ASSETS = {
+    glass: new THREE.MeshStandardMaterial({
+      color: 0x1b2a38, metalness: 0.7, roughness: 0.1,
+      transparent: true, opacity: 0.62, depthWrite: false
+    }),
+    glassClear: new THREE.MeshBasicMaterial({
+      color: 0xdfeaf7, transparent: true, opacity: 0.52,
+      side: THREE.DoubleSide, depthWrite: false
+    }),
+    interior: std(0x14171c, 0.1, 0.9),
+    rubber: std(0x0a0a0a, 0.05, 0.85),
+    rim: std(0xc3c7cf, 0.95, 0.2),
+    black: std(0x08090b, 0.15, 0.65),
+    trim: std(0x242931, 0.65, 0.32),
+    darkSteel: std(0x11151b, 0.5, 0.32),
+    chrome: std(0x8a8d93, 0.9, 0.2),
+    plate: std(0xf1f1ec, 0.1, 0.6),
+    amber: new THREE.MeshBasicMaterial({color: 0xffa31a}),
+    spark: new THREE.MeshBasicMaterial({color: 0xffe9a0}),
+    cyl: new THREE.CylinderGeometry(1, 1, 1, 18),
+    sphere: new THREE.SphereGeometry(1, 8, 8),
+    cabin: {}
+  };
+  return VEHICLE_ASSETS;
+}
+
+function registerBodyMat(vehicle, mat) {
+  const u = vehicle.userData;
+  (u.bodyMats = u.bodyMats || []).push(mat);
+  (u.ownedMaterials = u.ownedMaterials || []).push(mat);
+  mat.userData.baseColor = mat.color.clone();
+}
+
+function makeCabinGeometry(profile, width) {
+  const shape = new THREE.Shape();
+  profile.forEach((p, i) => (i ? shape.lineTo(p[0], p[1]) : shape.moveTo(p[0], p[1])));
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {depth: width, bevelEnabled: false});
+  geo.rotateY(-Math.PI / 2);        // x forma -> z mondo, estrusione lungo x
+  geo.translate(width / 2, 0, 0);
+  return geo;
+}
+
+// Profili laterali dell'abitacolo: [z, y] con z>0 = davanti
+const VEHICLE_TYPES = {
+  sedan: {
+    bw: 2.0, bh: 0.72, bl: 4.5, lowY: 0.34, wheelR: 0.42, wheelW: 0.32, wheelBase: 1.4,
+    cabin: [[-1.45, 0], [1.05, 0], [0.4, 0.6], [-0.85, 0.6], [-1.3, 0.2]],
+    doorL: 1.15, collisionRadius: 2.2,
+    seat: {x: -0.4, y: -0.18, z: 0.3, s: 0.9}
+  },
+  hatch: {
+    bw: 1.9, bh: 0.7, bl: 3.9, lowY: 0.34, wheelR: 0.4, wheelW: 0.3, wheelBase: 1.2,
+    cabin: [[-1.7, 0], [0.95, 0], [0.35, 0.68], [-1.45, 0.72], [-1.7, 0.1]],
+    doorL: 1.1, collisionRadius: 1.95,
+    seat: {x: -0.4, y: -0.18, z: 0.25, s: 0.9}
+  },
+  suv: {
+    bw: 2.1, bh: 0.9, bl: 4.7, lowY: 0.45, wheelR: 0.48, wheelW: 0.36, wheelBase: 1.5,
+    cabin: [[-2.05, 0], [1.1, 0], [0.7, 0.8], [-1.9, 0.85], [-2.05, 0.7]],
+    doorL: 1.25, collisionRadius: 2.3,
+    seat: {x: -0.45, y: 0.1, z: 0.4, s: 1}
+  },
+  supercar: {
+    bw: 2.05, bh: 0.5, bl: 5.0, lowY: 0.2, wheelR: 0.38, wheelW: 0.36, wheelBase: 1.6,
+    cabin: [[-1.5, 0], [0.8, 0], [0.05, 0.42], [-0.75, 0.46], [-1.5, 0.1]],
+    doorL: 1.0, collisionRadius: 2.25,
+    seat: {x: -0.38, y: 0, z: 0.1, s: 0.62}
+  }
+};
+
+// ---------------------------------------------------------------------
+// RUOTE
+// ---------------------------------------------------------------------
+function createVehicleWheel(A, radius, width, side) {
+  const pivot = new THREE.Group();   // sterzo (rotation.y)
+  const spin = new THREE.Group();    // rotazione (rotation.x)
+  const tire = new THREE.Mesh(A.cyl, A.rubber);
+  tire.scale.set(radius, width, radius);
+  tire.rotation.z = Math.PI / 2;
+  tire.castShadow = true;
+  const rim = new THREE.Mesh(A.cyl, A.rim);
+  rim.scale.set(radius * 0.62, width + 0.03, radius * 0.62);
+  rim.rotation.z = Math.PI / 2;
+  spin.add(tire, rim);
+  for (let k = 0; k < 3; k++) {
+    const spoke = new THREE.Mesh(vBox(0.03, radius * 1.05, 0.07), A.black);
+    spoke.position.x = side * (width / 2 + 0.016);
+    spoke.rotation.x = k * Math.PI / 3;
+    spin.add(spoke);
+  }
+  pivot.add(spin);
+  return {pivot, spin};
+}
+
+// positions: [[x, z], ...]  (le prime con z>0 sono sterzanti)
+function addVehicleWheels(group, positions, radius, width) {
+  const A = getVehicleAssets();
+  const u = group.userData;
+  u.wheels = [];
+  u.wheelPivots = [];
+  u.frontWheelPivots = [];
+  u.wheelRadius = radius;
+  positions.forEach(([x, z]) => {
+    const w = createVehicleWheel(A, radius, width, Math.sign(x) || 1);
+    w.pivot.position.set(x, radius, z);
+    group.add(w.pivot);
+    u.wheels.push(w.spin);
+    u.wheelPivots.push(w.pivot);
+    if (z > 0) u.frontWheelPivots.push(w.pivot);
+  });
+}
+
+// Da chiamare ogni frame per qualunque veicolo in movimento (anche quello del giocatore):
+//   updateVehicleDynamics(car, dt, carSpeed, steerInput -1..1 (+ = sinistra), accel)
+function updateVehicleDynamics(vehicle, dt, speed, steer = 0, accel = 0) {
+  const u = vehicle.userData;
+  if (u.isWrecked || !u.wheels) return;
+  const spin = (speed / (u.wheelRadius || 0.42)) * dt;
+  for (const w of u.wheels) w.rotation.x = (w.rotation.x + spin) % (Math.PI * 2);
+
+  const s = Math.max(-1, Math.min(1, steer));
+  u.steerAngle = (u.steerAngle || 0) + (s * 0.45 - (u.steerAngle || 0)) * Math.min(1, dt * 10);
+  for (const p of u.frontWheelPivots) p.rotation.y = u.steerAngle;
+
+  const ch = u.chassis;
+  if (ch) {
+    const rs = u.rollScale === undefined ? 1 : u.rollScale;
+    const sp = Math.min(1, Math.abs(speed) / 25);
+    const tRoll = s * sp * 0.05 * rs;
+    const tPitch = -Math.max(-1, Math.min(1, accel / 25)) * 0.04 * rs;
+    const k = Math.min(1, dt * 6);
+    u.roll = (u.roll || 0) + (tRoll - (u.roll || 0)) * k;
+    u.pitch = (u.pitch || 0) + (tPitch - (u.pitch || 0)) * k;
+    ch.rotation.z = u.roll;
+    ch.rotation.x = u.pitch;
+  }
+}
+
+// ---------------------------------------------------------------------
+// PORTIERE (apertura/chiusura animata con molla)
+// ---------------------------------------------------------------------
+// opts opzionali: {x (semi-larghezza), y, z (cerniera), h (altezza), l (lunghezza)}
+function createDoors(bw, height, length, doorColor, opts = {}) {
+  const A = getVehicleAssets();
   function makeDoor(sign) {
     const pivot = new THREE.Group();
-    pivot.position.set(sign * (bw / 2), height * 0.62, length * 0.14);
-    const panel = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, height * 0.62, length * 0.4),
-      new THREE.MeshStandardMaterial({color: doorColor, metalness: 0.5, roughness: 0.35})
+    const h = opts.h !== undefined ? opts.h : height * 0.62;
+    const l = opts.l !== undefined ? opts.l : length * 0.4;
+    pivot.position.set(
+      sign * (opts.x !== undefined ? opts.x : bw / 2),
+      opts.y !== undefined ? opts.y : height * 0.62,
+      opts.z !== undefined ? opts.z : length * 0.14
     );
-    panel.position.set(0, 0, -length * 0.2);
+    const material = new THREE.MeshStandardMaterial({color: doorColor, metalness: 0.5, roughness: 0.35});
+    const panel = new THREE.Mesh(vBox(0.08, h, l), material);
+    panel.position.set(sign * 0.02, 0, -l / 2);
     panel.castShadow = true;
     pivot.add(panel);
-    return {pivot, current: 0, target: 0, openAngle: sign * -1.15};
+    const handle = new THREE.Mesh(vBox(0.05, 0.05, 0.22), A.chrome);
+    handle.position.set(sign * 0.07, h * 0.25, -l * 0.8);
+    pivot.add(handle);
+    return {pivot, current: 0, target: 0, vel: 0, openAngle: sign * -1.15, material};
   }
   return {left: makeDoor(-1), right: makeDoor(1)};
 }
@@ -33,9 +234,16 @@ function closeDoors(vehicle) {
 function updateVehicleDoors(vehicle, dt) {
   const doors = vehicle.userData.doors;
   if (!doors) return;
+  dt = Math.min(dt, 0.05);
   ['left', 'right'].forEach(side => {
     const d = doors[side];
-    d.current += (d.target - d.current) * Math.min(1, dt * 7);
+    const vel = d.vel || 0;
+    if (Math.abs(d.target - d.current) < 0.0005 && Math.abs(vel) < 0.0005) {
+      if (d.target === 0 && d.current !== 0) { d.current = 0; d.pivot.rotation.y = 0; }
+      return;
+    }
+    d.vel = vel + ((d.target - d.current) * 70 - vel * 17) * dt; // molla smorzata
+    d.current += d.vel * dt;
     d.pivot.rotation.y = d.current;
   });
 }
@@ -45,85 +253,173 @@ function getNearSide(vehicle, worldPos) {
   return local.x < 0 ? 'left' : 'right';
 }
 
-function addVehicleHeadlights(vehicle) {
-  const bulbMaterial = new THREE.MeshBasicMaterial({color: 0xfff7cc});
-  vehicle.userData.headlightBulbs = [];
-  const bulbPositions = [[-0.7, 0.75, 2.15], [0.7, 0.75, 2.15]];
-  bulbPositions.forEach(position => {
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), bulbMaterial.clone());
-    bulb.position.set(position[0], position[1], position[2]);
-    vehicle.add(bulb);
-    vehicle.userData.headlightBulbs.push(bulb);
-  });
-
-  const beam = new THREE.SpotLight(0xfff0c2, 0, 26, Math.PI / 4, 0.85, 1.3);
-  beam.position.set(0, 0.82, 2.05);
+// ---------------------------------------------------------------------
+// FARI e FRENI
+// ---------------------------------------------------------------------
+function addVehicleBeam(vehicle, position, power = 0, aim = [0, 0.1, 18]) {
+  const beam = new THREE.SpotLight(0xfff0c2, power, 26, Math.PI / 4, 0.85, 1.3);
+  beam.position.set(position[0], position[1], position[2]);
   beam.castShadow = false;
   const target = new THREE.Object3D();
-  target.position.set(0, 0.1, 18);
+  target.position.set(aim[0], aim[1], aim[2]);
   vehicle.add(beam, target);
   beam.target = target;
   vehicle.userData.headlight = beam;
+  return beam;
+}
+
+// compatibilita' con il vecchio codice
+function addVehicleHeadlights(vehicle) {
+  const bulbMaterial = new THREE.MeshBasicMaterial({color: 0xfff7cc});
+  vehicle.userData.headlightBulbs = [];
+  [[-0.7, 0.75, 2.15], [0.7, 0.75, 2.15]].forEach(p => {
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), bulbMaterial.clone());
+    bulb.position.set(p[0], p[1], p[2]);
+    vehicle.add(bulb);
+    vehicle.userData.headlightBulbs.push(bulb);
+  });
+  addVehicleBeam(vehicle, [0, 0.82, 2.05]);
+}
+
+function setVehicleHeadlights(vehicle, on) {
+  const u = vehicle.userData;
+  u.headlightsOn = on;
+  if (u.headlight) u.headlight.intensity = on ? (u.beamPower || 30) : 0;
+  (u.headlightBulbs || []).forEach(b => b.material.color.setHex(on ? 0xfff7cc : 0xaab0b6));
+}
+
+function setVehicleBrakeLights(vehicle, on) {
+  const u = vehicle.userData;
+  if (!u.brakeMat || u.brakeOn === on) return;
+  u.brakeOn = on;
+  u.brakeMat.color.setHex(on ? 0xff2a1a : 0x6e0f0f);
 }
 
 // ---------------------------------------------------------------------
 // VEICOLI (auto guidabili: quella del giocatore + quelle civili rubabili)
+// type: 'sedan' | 'hatch' | 'suv' | 'supercar'
 // ---------------------------------------------------------------------
-function buildVehicle(colorHex) {
+function buildVehicle(colorHex, type = 'sedan') {
+  const spec = VEHICLE_TYPES[type] || VEHICLE_TYPES.sedan;
+  const A = getVehicleAssets();
+  const {bw, bh, bl, lowY} = spec;
   const group = new THREE.Group();
+  const chassis = new THREE.Group();
+  group.add(chassis);
+  const u = group.userData;
+  u.chassis = chassis;
+  u.ownedMaterials = [];
+  u.bodyMats = [];
 
-  const bw = 2.2, bh = 0.9, bl = 4.4;
-  const bodyMat = new THREE.MeshStandardMaterial({color: colorHex, metalness: 0.5, roughness: 0.35});
-  const body = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bl), bodyMat);
-  body.position.y = 0.75; body.castShadow = true;
-  group.add(body);
+  const bodyMat = new THREE.MeshStandardMaterial({color: colorHex, metalness: 0.55, roughness: 0.3});
+  registerBodyMat(group, bodyMat);
+  const hlMat = new THREE.MeshBasicMaterial({color: 0xaab0b6});
+  const brakeMat = new THREE.MeshBasicMaterial({color: 0x6e0f0f});
+  u.ownedMaterials.push(hlMat, brakeMat);
+  u.brakeMat = brakeMat;
+  u.headlightBulbs = [];
 
-  const cabinMat = new THREE.MeshStandardMaterial({color: 0x111318, metalness: 0.3, roughness: 0.2});
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.6, 2.2), cabinMat);
-  cabin.position.set(0, 1.35, -0.1); cabin.castShadow = true;
-  group.add(cabin);
+  // --- scocca a due livelli (linea di cintura) ---
+  const lowerH = bh * 0.55, upperH = bh - lowerH;
+  vb(chassis, bodyMat, bw, lowerH, bl, 0, lowY + lowerH / 2, 0);
+  vb(chassis, bodyMat, bw - 0.1, upperH, bl - 0.18, 0, lowY + lowerH + upperH / 2, 0);
 
-  const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.4, 14);
-  const wheelMat = new THREE.MeshStandardMaterial({color: 0x0a0a0a});
-  const wheelPositions = [[-1.05, 0.42, 1.4], [1.05, 0.42, 1.4], [-1.05, 0.42, -1.4], [1.05, 0.42, -1.4]];
-  group.userData.wheels = [];
-  wheelPositions.forEach(p => {
-    const w = new THREE.Mesh(wheelGeo, wheelMat);
-    w.rotation.z = Math.PI / 2;
-    w.position.set(p[0], p[1], p[2]);
-    w.castShadow = true;
-    group.add(w);
-    group.userData.wheels.push(w);
+  // paraurti, griglia, targhe
+  vb(chassis, A.black, bw + 0.04, 0.24, 0.22, 0, lowY + 0.16, bl / 2 - 0.02);
+  vb(chassis, A.black, bw + 0.04, 0.24, 0.22, 0, lowY + 0.16, -bl / 2 + 0.02);
+  vb(chassis, A.black, bw * 0.5, 0.16, 0.03, 0, lowY + bh * 0.38, bl / 2 + 0.005, false);
+  vb(chassis, A.plate, 0.5, 0.12, 0.02, 0, lowY + 0.16, bl / 2 + 0.1, false);
+  vb(chassis, A.plate, 0.5, 0.12, 0.02, 0, lowY + 0.16, -bl / 2 - 0.1, false);
+
+  // --- abitacolo sagomato ---
+  const cw = bw * 0.84;
+  const key = type + '_' + cw;
+  const cabinGeo = A.cabin[key] || (A.cabin[key] = makeCabinGeometry(spec.cabin, cw));
+  const base = lowY + bh;
+  const cabin = new THREE.Mesh(cabinGeo, A.glass);
+  cabin.position.y = base;
+  chassis.add(cabin);
+
+  const pr = spec.cabin;
+  const top = Math.max(pr[2][1], pr[3][1]);
+  const roofLen = pr[2][0] - pr[3][0];
+  vb(chassis, bodyMat, cw + 0.02, 0.07, roofLen + 0.04, 0, base + top, (pr[2][0] + pr[3][0]) / 2);
+  const pillarZ = (pr[2][0] + pr[3][0]) / 2 - 0.1;
+  [-1, 1].forEach(s => {
+    vb(chassis, A.black, 0.05, top * 0.92, 0.1, s * cw / 2, base + top * 0.46, pillarZ, false);
+    vb(chassis, A.black, 0.18, 0.1, 0.12, s * (bw / 2 + 0.08), base + 0.12, pr[1][0] - 0.35, false); // specchietti
+  });
+  vb(chassis, A.interior, cw - 0.06, 0.02, (pr[1][0] - 0.1) - (pr[0][0] + 0.1), 0, base + 0.01, (pr[1][0] + pr[0][0]) / 2, false);
+
+  // --- fari e fanali ---
+  const hy = lowY + bh * 0.72;
+  [-1, 1].forEach(s => {
+    const hl = vb(chassis, hlMat, 0.42, 0.15, 0.08, s * (bw / 2 - 0.38), hy, bl / 2 - 0.07, false);
+    u.headlightBulbs.push(hl);
+    vb(chassis, brakeMat, 0.45, 0.14, 0.06, s * (bw / 2 - 0.3), hy, -bl / 2 + 0.07, false);
   });
 
-  // fari
-  addVehicleHeadlights(group);
+  // --- parafanghi ---
+  const t = bw / 2 - 0.12;
+  const wb = spec.wheelBase;
+  [[-1, wb], [1, wb], [-1, -wb], [1, -wb]].forEach(([s, z]) => {
+    vb(chassis, A.black, 0.12, 0.1, spec.wheelR * 2.5, s * (bw / 2), spec.wheelR * 2 + 0.02, z, false);
+  });
 
-  // portiere
-  const doors = createDoors(bw, bh, bl, new THREE.Color(colorHex).multiplyScalar(0.92).getHex());
-  group.add(doors.left.pivot, doors.right.pivot);
-  group.userData.doors = doors;
+  // --- extra supercar ---
+  if (type === 'supercar') {
+    vb(chassis, A.black, bw * 0.9, 0.05, 0.42, 0, lowY + bh + 0.42, -bl / 2 + 0.5);
+    vb(chassis, A.black, 0.06, 0.4, 0.1, -0.55, lowY + bh + 0.2, -bl / 2 + 0.5);
+    vb(chassis, A.black, 0.06, 0.4, 0.1, 0.55, lowY + bh + 0.2, -bl / 2 + 0.5);
+    vb(chassis, A.black, bw + 0.06, 0.05, 0.4, 0, lowY + 0.03, bl / 2 + 0.12);
+    [-1, 1].forEach(s => {
+      vb(chassis, A.black, 0.04, 0.16, 0.7, s * (bw / 2 + 0.01), lowY + bh * 0.55, -0.9, false);
+      const ex = new THREE.Mesh(A.cyl, A.chrome);
+      ex.scale.set(0.07, 0.2, 0.07);
+      ex.rotation.x = Math.PI / 2;
+      ex.position.set(s * 0.45, lowY + 0.15, -bl / 2 - 0.05);
+      chassis.add(ex);
+    });
+  }
 
-  group.userData.hasDriver = false;
-  group.userData.driverMesh = null;
+  // --- ruote ---
+  addVehicleWheels(group, [[-t, wb], [t, wb], [-t, -wb], [t, -wb]], spec.wheelR, spec.wheelW);
 
-  // velocità residua da urto, usata dalla fisica delle collisioni fra veicoli
-  group.userData.vx = 0;
-  group.userData.vz = 0;
+  // --- fari dinamici ---
+  u.beamPower = 30;
+  addVehicleBeam(group, [0, hy, bl / 2], 0);
 
-  // danno alla carrozzeria (0=integra, 100=distrutta): più è alto, più il veicolo va lento
-  group.userData.speedMult = 1;        // moltiplicatore di velocità massima, scende del 10% ad ogni scontro con un altro veicolo
-  group.userData.collisionCooldown = 0; // evita che un urto prolungato conti come tanti scontri di fila
-  group.userData.isWrecked = false;
-  group.userData.breakEffects = null;
+  // --- portiere ---
+  const doors = createDoors(bw, bh, bl, new THREE.Color(colorHex).multiplyScalar(0.92).getHex(), {
+    x: bw / 2, y: lowY + bh * 0.475 + 0.02, h: bh * 0.95, l: spec.doorL, z: pr[1][0] - 0.1
+  });
+  registerBodyMat(group, doors.left.material);
+  registerBodyMat(group, doors.right.material);
+  chassis.add(doors.left.pivot, doors.right.pivot);
+  u.doors = doors;
+
+  // --- dati di gioco ---
+  u.vehicleType = type;
+  u.collisionRadius = spec.collisionRadius;
+  u.seat = spec.seat;
+  u.engineAnchor = [0, lowY + bh + 0.05, bl / 2 * 0.55];
+  u.hasDriver = false;
+  u.driverMesh = null;
+  u.vx = 0;
+  u.vz = 0;
+  u.health = 100;            // 100 = integra, 0 = distrutta (vedi damageVehicle)
+  u.speedMult = 1;           // moltiplicatore velocita' massima, dipende dalla salute
+  u.collisionCooldown = 0;
+  u.isWrecked = false;
+  u.breakEffects = null;
+  u.currentSpeed = 0;
 
   scene.add(group);
   return group;
 }
 
 function buildSupercar(colorHex) {
-  const group = buildVehicle(colorHex);
-  group.scale.set(0.94, 0.72, 1.25);
+  const group = buildVehicle(colorHex, 'supercar');
   group.userData.vehicleType = 'supercar';
   group.userData.isSupercar = true;
   group.userData.playerDrivable = true;
@@ -131,39 +427,119 @@ function buildSupercar(colorHex) {
   return group;
 }
 
-function createVehicleBreakEffects(vehicle) {
-  const effects = new THREE.Group();
-  const smokeMaterial = new THREE.MeshBasicMaterial({
-    color: 0x555555,
-    transparent: true,
-    opacity: 0.42,
-    depthWrite: false
-  });
-  const sparkMaterial = new THREE.MeshBasicMaterial({color: 0xffffff});
-  const smoke = [];
-  const sparks = [];
+// ---------------------------------------------------------------------
+// DANNI, FUMO, FUOCO, ESPLOSIONE
+// ---------------------------------------------------------------------
+// Usa damageVehicle(v, 12) al posto di "speedMult *= 0.9" nelle collisioni.
+const _burntColor = new THREE.Color(0x1a1715);
 
-  for (let i = 0; i < 5; i++) {
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.35 + i * 0.08, 8, 8), smokeMaterial.clone());
-    puff.position.set((i - 2) * 0.18, 1.15 + i * 0.18, 0.15);
-    puff.userData.phase = i * 1.7;
-    effects.add(puff);
+function damageVehicle(vehicle, amount) {
+  const u = vehicle && vehicle.userData;
+  if (!u || u.isWrecked) return;
+  if (u.health === undefined) u.health = 100;
+  u.health = Math.max(0, u.health - amount);
+  const f = u.health / 100;
+  u.speedMult = 0.35 + 0.65 * f;
+
+  (u.bodyMats || []).forEach(m => {
+    m.color.copy(m.userData.baseColor).lerp(_burntColor, (1 - f) * 0.55);
+  });
+
+  const level = u.health < 15 ? 3 : u.health < 35 ? 2 : u.health < 60 ? 1 : 0;
+  if (level) createVehicleBreakEffects(vehicle, level);
+  if (u.health <= 0) breakVehicle(vehicle);
+}
+
+function setVehicleEffectLevel(vehicle, level) {
+  const fx = vehicle.userData.breakEffects;
+  if (!fx || level <= fx.userData.level) return;
+  fx.userData.level = level;
+  const dark = level >= 3;
+  fx.userData.smoke.forEach(p => p.material.color.setHex(dark ? 0x222222 : 0x6a6a6a));
+}
+
+// level 1 = fumo leggero, 2 = fumo forte + scintille, 3 = fuoco
+function createVehicleBreakEffects(vehicle, level = 3) {
+  const u = vehicle.userData;
+  if (u.breakEffects) {
+    setVehicleEffectLevel(vehicle, level);
+    return u.breakEffects;
+  }
+  const A = getVehicleAssets();
+  const owned = u.ownedMaterials || (u.ownedMaterials = []);
+  const fx = new THREE.Group();
+  const a = u.engineAnchor || [0, 1.1, 1.2];
+  fx.position.set(a[0], a[1], a[2]);
+  const smoke = [], fire = [], sparks = [];
+
+  for (let i = 0; i < 8; i++) {
+    const mat = new THREE.MeshBasicMaterial({color: 0x6a6a6a, transparent: true, opacity: 0.4, depthWrite: false});
+    owned.push(mat);
+    const puff = new THREE.Mesh(A.sphere, mat);
+    const life = 1.6 + (i % 3) * 0.35;
+    puff.userData = {life, age: (i / 8) * life, dx: (Math.random() - 0.5) * 0.6};
+    fx.add(puff);
     smoke.push(puff);
   }
-
-  for (let i = 0; i < 6; i++) {
-    const spark = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.22), sparkMaterial);
-    spark.position.set((Math.random() - 0.5) * 1.6, 0.8 + Math.random() * 0.5, 1.2);
-    spark.rotation.set(Math.random(), Math.random(), Math.random());
-    spark.userData.phase = i * 0.8;
-    effects.add(spark);
-    sparks.push(spark);
+  for (let i = 0; i < 4; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: i % 2 ? 0xffcc33 : 0xff6a1a, transparent: true, opacity: 0.85,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    });
+    owned.push(mat);
+    const f = new THREE.Mesh(A.sphere, mat);
+    f.userData = {phase: i * 1.9, ox: (i - 1.5) * 0.28, oz: ((i % 2) - 0.5) * 0.5};
+    f.visible = false;
+    fx.add(f);
+    fire.push(f);
   }
+  for (let i = 0; i < 6; i++) {
+    const s = new THREE.Mesh(vBox(0.06, 0.06, 0.22), A.spark);
+    s.position.set((Math.random() - 0.5) * 1.4, -0.2 + Math.random() * 0.4, 0.2 + Math.random() * 0.3);
+    s.rotation.set(Math.random(), Math.random(), Math.random());
+    s.userData.phase = i * 0.8;
+    s.visible = false;
+    fx.add(s);
+    sparks.push(s);
+  }
+  const flashMat = new THREE.MeshBasicMaterial({
+    color: 0xffd27a, transparent: true, opacity: 0.9,
+    depthWrite: false, blending: THREE.AdditiveBlending
+  });
+  owned.push(flashMat);
+  const flash = new THREE.Mesh(A.sphere, flashMat);
+  flash.visible = false;
+  fx.add(flash);
 
-  effects.userData.smoke = smoke;
-  effects.userData.sparks = sparks;
-  vehicle.add(effects);
-  vehicle.userData.breakEffects = effects;
+  fx.userData = {smoke, fire, sparks, flash, level: 0, flashAge: 0};
+  u.breakEffects = fx;
+  vehicle.add(fx);
+  setVehicleEffectLevel(vehicle, level);
+  return fx;
+}
+
+function applyWreckLook(vehicle) {
+  const u = vehicle.userData;
+  (u.bodyMats || []).forEach(m => {
+    m.color.setHex(0x1a1715);
+    m.metalness = 0.25;
+    m.roughness = 0.9;
+  });
+  if (u.chassis) {
+    u.chassis.position.y = -0.05;
+    u.chassis.rotation.z = (Math.random() - 0.5) * 0.12;
+    u.chassis.rotation.x = (Math.random() - 0.5) * 0.06;
+  }
+  (u.wheelPivots || []).forEach(p => {
+    p.scale.y = 0.8;
+    p.position.y = (u.wheelRadius || 0.42) * 0.8;
+  });
+  if (u.doors) {
+    u.doors.left.target = u.doors.left.openAngle * 0.4;
+    u.doors.right.target = u.doors.right.openAngle * 0.25;
+  }
+  setVehicleHeadlights(vehicle, false);
+  setVehicleBrakeLights(vehicle, false);
 }
 
 function breakVehicle(vehicle) {
@@ -173,11 +549,16 @@ function breakVehicle(vehicle) {
   vehicle.userData.isWrecked = true;
   vehicle.userData.wreckedAt = clock.elapsedTime;
   vehicle.userData.speedMult = 0;
+  vehicle.userData.health = 0;
   vehicle.userData.hasDriver = false;
   vehicle.userData.driverMesh = null;
-  createVehicleBreakEffects(vehicle);
+  applyWreckLook(vehicle);
+  const fx = createVehicleBreakEffects(vehicle, 3);
+  fx.userData.flash.visible = true;
+  fx.userData.flashAge = 0;
   if (vehicle === car) {
     carSpeed = 0;
+    carDriftVelocity.set(0, 0, 0);
     aiming = false;
     mouseHeld = false;
     mode = 'foot';
@@ -191,12 +572,19 @@ function breakVehicle(vehicle) {
 function ejectCivilianDriver(vehicle, driver) {
   const worldPosition = new THREE.Vector3();
   driver.getWorldPosition(worldPosition);
+  const side = driver.position.x < 0 ? -1 : 1; // scende dal lato in cui era seduto
   vehicle.remove(driver);
-  worldPosition.x += Math.cos(vehicle.rotation.y) * 2.2;
-  worldPosition.z -= Math.sin(vehicle.rotation.y) * 2.2;
+  worldPosition.x += Math.cos(vehicle.rotation.y) * 2.4 * side;
+  worldPosition.z -= Math.sin(vehicle.rotation.y) * 2.4 * side;
   worldPosition.y = 0;
   driver.position.copy(worldPosition);
   driver.rotation.y = vehicle.rotation.y;
+  driver.scale.set(1, 1, 1);                       // ripristina scala (seduto/camion)
+  const limbs = driver.userData.limbs;
+  if (limbs) {                                      // ripristina gambe e braccia
+    ['leftLeg', 'rightLeg', 'leftArm', 'rightArm'].forEach(k => { if (limbs[k]) limbs[k].visible = true; });
+  }
+  driver.userData.seated = false;
   scene.add(driver);
   pedestrians.push({
     mesh: driver,
@@ -207,6 +595,11 @@ function ejectCivilianDriver(vehicle, driver) {
   });
 }
 
+function disposeVehicle(vehicle) {
+  (vehicle.userData.ownedMaterials || []).forEach(m => m.dispose());
+  vehicle.userData.ownedMaterials = [];
+}
+
 function removeDestroyedVehicles() {
   const now = clock.elapsedTime;
   const wreckLifetime = 5;
@@ -215,6 +608,7 @@ function removeDestroyedVehicles() {
     const vehicle = worldVehicles[i];
     if (!vehicle.userData.isWrecked || now - vehicle.userData.wreckedAt < wreckLifetime) continue;
     scene.remove(vehicle);
+    disposeVehicle(vehicle);
     worldVehicles.splice(i, 1);
   }
 
@@ -223,942 +617,227 @@ function removeDestroyedVehicles() {
     const vehicle = unit.mesh;
     if (!vehicle.userData.isWrecked || now - vehicle.userData.wreckedAt < wreckLifetime) continue;
     removePoliceUnit(unit);
+    disposeVehicle(vehicle);
     policeCars.splice(i, 1);
   }
 }
 
 function updateVehicleDamageEffects(dt) {
+  const t = clock.elapsedTime;
   const updateEffects = vehicle => {
-    const effects = vehicle.userData.breakEffects;
-    if (!effects) return;
-    const time = clock.elapsedTime;
-    effects.userData.smoke.forEach((puff, index) => {
-      puff.position.y += dt * (0.12 + index * 0.025);
-      puff.position.x += Math.sin(time * 1.4 + puff.userData.phase) * dt * 0.08;
-      puff.material.opacity = 0.12 + (Math.sin(time * 2 + puff.userData.phase) + 1) * 0.1;
-      puff.scale.setScalar(0.85 + (Math.sin(time * 1.5 + index) + 1) * 0.18);
-      if (puff.position.y > 2.5) puff.position.y = 1.15 + index * 0.18;
+    const u = vehicle.userData;
+    if (!u.isWrecked && u.health < 15) damageVehicle(vehicle, dt * 5); // il motore in fiamme finisce per esplodere
+    const fx = u.breakEffects;
+    if (!fx) return;
+    const d = fx.userData;
+    const lvl = d.level;
+
+    const smokeCount = lvl >= 2 ? 8 : 4;
+    d.smoke.forEach((puff, i) => {
+      puff.visible = i < smokeCount;
+      if (!puff.visible) return;
+      const p = puff.userData;
+      p.age += dt;
+      if (p.age >= p.life) { p.age = 0; p.dx = (Math.random() - 0.5) * 0.6; }
+      const k = p.age / p.life;
+      puff.position.set(p.dx * k * 1.5 + Math.sin(t * 1.3 + i) * 0.1 + k * 0.3, k * 2.6, 0);
+      puff.scale.setScalar(0.3 + k * 0.9);
+      puff.material.opacity = (1 - k) * (lvl >= 3 ? 0.55 : 0.38);
     });
-    effects.userData.sparks.forEach((spark, index) => {
-      spark.visible = Math.sin(time * 8 + spark.userData.phase) > 0.25;
-      spark.rotation.x += dt * (4 + index);
+
+    d.fire.forEach((f, i) => {
+      f.visible = lvl >= 3;
+      if (!f.visible) return;
+      const p = f.userData;
+      const flick = 0.3 + 0.12 * Math.sin(t * 14 + p.phase) + 0.05 * Math.sin(t * 31 + p.phase * 2);
+      f.scale.set(flick, flick * 1.5, flick);
+      f.position.set(p.ox, 0.1 + Math.abs(Math.sin(t * 9 + p.phase)) * 0.25, p.oz);
+    });
+
+    d.sparks.forEach((spark, i) => {
+      spark.visible = lvl >= 2 && Math.sin(t * 8 + spark.userData.phase) > 0.25;
+      if (!spark.visible) return;
+      spark.rotation.x += dt * (4 + i);
       spark.rotation.z += dt * 3;
     });
+
+    if (d.flash.visible) {
+      d.flashAge += dt;
+      const k = d.flashAge / 0.55;
+      if (k >= 1) d.flash.visible = false;
+      else {
+        d.flash.scale.setScalar(1 + k * 3.5);
+        d.flash.material.opacity = (1 - k) * 0.9;
+      }
+    }
   };
   worldVehicles.forEach(updateEffects);
   policeCars.forEach(unit => updateEffects(unit.mesh));
 }
 
+// ---------------------------------------------------------------------
+// CAMION CHIUSO (motrice + rimorchio)
+// ---------------------------------------------------------------------
 function buildClosedTruck(colorHex) {
-
+  const A = getVehicleAssets();
   const group = new THREE.Group();
+  const chassis = new THREE.Group();
+  group.add(chassis);
+  const u = group.userData;
+  u.chassis = chassis;
+  u.ownedMaterials = [];
+  u.bodyMats = [];
 
-  // -------------------------------------------------------------------
-  // MATERIALI
-  // -------------------------------------------------------------------
-
-  const bodyColor = new THREE.Color(colorHex);
-
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: bodyColor,
-    metalness: 0.45,
-    roughness: 0.32
-  });
-
-  const bodyDarkMat = new THREE.MeshStandardMaterial({
-    color: bodyColor.clone().multiplyScalar(0.72),
-    metalness: 0.5,
-    roughness: 0.38
-  });
-
-  const darkMat = new THREE.MeshStandardMaterial({
-    color: 0x11151b,
-    metalness: 0.5,
-    roughness: 0.32
-  });
-
-  const blackMat = new THREE.MeshStandardMaterial({
-    color: 0x08090b,
-    metalness: 0.15,
-    roughness: 0.65
-  });
-
-  const glassMat = new THREE.MeshBasicMaterial({
-    color: 0xdfeaf7,
-    transparent: true,
-    opacity: 0.52,
-    side: THREE.DoubleSide,
-    depthWrite: false
-  });
-
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: 0x242931,
-    metalness: 0.65,
-    roughness: 0.32
-  });
-
-  const chromeMat = new THREE.MeshStandardMaterial({
-    color: 0x686b70,
-    metalness: 0.9,
-    roughness: 0.2
-  });
-
-  const rubberMat = new THREE.MeshStandardMaterial({
-    color: 0x080808,
-    metalness: 0.05,
-    roughness: 0.8
-  });
-
-  const hubMat = new THREE.MeshStandardMaterial({
-    color: 0x565960,
-    metalness: 0.85,
-    roughness: 0.25
-  });
-
-  const headlightMat = new THREE.MeshBasicMaterial({
-    color: 0xfff1c7
-  });
-
-  const redLightMat = new THREE.MeshBasicMaterial({
-    color: 0xff2020
-  });
-
-  // -------------------------------------------------------------------
-  // UTILITY
-  // -------------------------------------------------------------------
-
-  function box(geo, mat, x, y, z, parent = group) {
-
-    const mesh = new THREE.Mesh(geo, mat);
-
-    mesh.position.set(x, y, z);
-
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-
-    parent.add(mesh);
-
-    return mesh;
-  }
-
-  // -------------------------------------------------------------------
-  // MOTRICE
-  // -------------------------------------------------------------------
+  const base = new THREE.Color(colorHex);
+  const bodyMat = new THREE.MeshStandardMaterial({color: base, metalness: 0.45, roughness: 0.32});
+  const bodyDarkMat = new THREE.MeshStandardMaterial({color: base.clone().multiplyScalar(0.72), metalness: 0.5, roughness: 0.38});
+  registerBodyMat(group, bodyMat);
+  registerBodyMat(group, bodyDarkMat);
+  const hlMat = new THREE.MeshBasicMaterial({color: 0xaab0b6});
+  const brakeMat = new THREE.MeshBasicMaterial({color: 0x6e0f0f});
+  u.ownedMaterials.push(hlMat, brakeMat);
+  u.brakeMat = brakeMat;
+  u.headlightBulbs = [];
 
   const tractor = new THREE.Group();
-
-  group.add(tractor);
-
-  // -------------------------------------------------------------------
-  // BASE / TELAIO CABINA
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(2.5, 0.55, 2.35),
-    bodyDarkMat,
-    0,
-    1.25,
-    -0.25,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(2.5, 0.45, 1.0),
-    bodyMat,
-    0,
-    1.7,
-    0.45,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(2.5, 0.45, 0.55),
-    bodyMat,
-    0,
-    1.7,
-    -1.1,
-    tractor
-  );
-
-  // -------------------------------------------------------------------
-  // STRUTTURA CABINA
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(0.28, 1.65, 0.42),
-    bodyMat,
-    -1.11,
-    2.4,
-    0.72,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(0.28, 1.65, 0.42),
-    bodyMat,
-    1.11,
-    2.4,
-    0.72,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(0.28, 1.65, 0.42),
-    bodyMat,
-    -1.11,
-    2.4,
-    -1.12,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(0.28, 1.65, 0.42),
-    bodyMat,
-    1.11,
-    2.4,
-    -1.12,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(2.5, 0.42, 2.35),
-    bodyMat,
-    0,
-    3.12,
-    -0.2,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(2.48, 0.18, 2.38),
-    trimMat,
-    0,
-    3.38,
-    -0.2,
-    tractor
-  );
-
-  // -------------------------------------------------------------------
-  // PARABREZZA
-  // -------------------------------------------------------------------
-
-  const windshield = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.9, 0.86),
-    glassMat
-  );
-
-  windshield.position.set(
-    0,
-    2.48,
-    0.94
-  );
-
-  windshield.rotation.x = -0.08;
-
-  tractor.add(windshield);
-
-  box(
-    new THREE.BoxGeometry(1.95, 0.09, 0.14),
-    trimMat,
-    0,
-    2.94,
-    0.92,
-    tractor
-  );
-
-  // -------------------------------------------------------------------
-  // FINESTRINI LATERALI
-  // -------------------------------------------------------------------
-
-  const sideWindowLeft = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.25, 0.9),
-    glassMat
-  );
-
-  sideWindowLeft.position.set(
-    -1.255,
-    2.45,
-    -0.18
-  );
-
-  sideWindowLeft.rotation.y = Math.PI / 2;
-
-  tractor.add(sideWindowLeft);
-
-  const sideWindowRight = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.25, 0.9),
-    glassMat
-  );
-
-  sideWindowRight.position.set(
-    1.255,
-    2.45,
-    -0.18
-  );
-
-  sideWindowRight.rotation.y = -Math.PI / 2;
-
-  tractor.add(sideWindowRight);
-
-  // -------------------------------------------------------------------
-  // FINESTRINO POSTERIORE
-  // -------------------------------------------------------------------
-
-  const rearCabWindow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.65, 0.72),
-    glassMat
-  );
-
-  rearCabWindow.position.set(
-    0,
-    2.45,
-    -1.34
-  );
-
-  rearCabWindow.rotation.y = Math.PI;
-
-  tractor.add(rearCabWindow);
-
-  // -------------------------------------------------------------------
-  // CORNICI VETRI
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(0.1, 1.05, 0.12),
-    trimMat,
-    -1.25,
-    2.43,
-    0.72,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(0.1, 1.05, 0.12),
-    trimMat,
-    1.25,
-    2.43,
-    0.72,
-    tractor
-  );
-
-  // -------------------------------------------------------------------
-  // GRIGLIA
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(1.8, 0.78, 0.12),
-    chromeMat,
-    0,
-    1.72,
-    1.48,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(1.5, 0.56, 0.08),
-    blackMat,
-    0,
-    1.72,
-    1.56,
-    tractor
-  );
-
-  for (let i = -4; i <= 4; i++) {
-
-    box(
-      new THREE.BoxGeometry(0.045, 0.48, 0.04),
-      chromeMat,
-      i * 0.17,
-      1.72,
-      1.61,
-      tractor
-    );
-
-  }
-
-  box(
-    new THREE.BoxGeometry(0.38, 0.16, 0.05),
-    chromeMat,
-    0,
-    1.72,
-    1.66,
-    tractor
-  );
-
-  // -------------------------------------------------------------------
-  // PARAURTI ANTERIORE
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(2.6, 0.3, 0.5),
-    trimMat,
-    0,
-    0.92,
-    1.55,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(2.25, 0.1, 0.5),
-    chromeMat,
-    0,
-    1.04,
-    1.73,
-    tractor
-  );
-
-  // -------------------------------------------------------------------
-  // FARI ANTERIORI
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(0.52, 0.30, 0.10),
-    headlightMat,
-    -0.78,
-    1.72,
-    1.59,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(0.52, 0.30, 0.10),
-    headlightMat,
-    0.78,
-    1.72,
-    1.59,
-    tractor
-  );
-
-  // FARI BASSI
-
-  box(
-    new THREE.BoxGeometry(0.24, 0.17, 0.10),
-    headlightMat,
-    -0.94,
-    1.18,
-    1.62,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(0.24, 0.17, 0.10),
-    headlightMat,
-    0.94,
-    1.18,
-    1.62,
-    tractor
-  );
-
-  // -------------------------------------------------------------------
-  // SPECCHI
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(0.12, 0.12, 0.7),
-    trimMat,
-    -1.43,
-    2.48,
-    0.65,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(0.2, 0.38, 0.14),
-    blackMat,
-    -1.57,
-    2.6,
-    0.68,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(0.12, 0.12, 0.7),
-    trimMat,
-    1.43,
-    2.48,
-    0.65,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(0.2, 0.38, 0.14),
-    blackMat,
-    1.57,
-    2.6,
-    0.68,
-    tractor
-  );
-
-  // -------------------------------------------------------------------
-  // PEDANE
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(0.3, 0.18, 1.55),
-    trimMat,
-    -1.30,
-    0.98,
-    -0.3,
-    tractor
-  );
-
-  box(
-    new THREE.BoxGeometry(0.3, 0.18, 1.55),
-    trimMat,
-    1.30,
-    0.98,
-    -0.3,
-    tractor
-  );
-
-  // -------------------------------------------------------------------
-  // SERBATOI
-  // -------------------------------------------------------------------
-
-  const tankLeft = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.28, 1.55, 16),
-    chromeMat
-  );
-
-  tankLeft.rotation.z = Math.PI / 2;
-
-  tankLeft.position.set(
-    -1.30,
-    0.92,
-    -0.72
-  );
-
-  tankLeft.castShadow = true;
-
-  tractor.add(tankLeft);
-
-  const tankRight = tankLeft.clone();
-
-  tankRight.position.x = 1.30;
-
-  tractor.add(tankRight);
-
-  // -------------------------------------------------------------------
-  // COLLEGAMENTO MOTRICE-RIMORCHIO
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(1.35, 0.38, 1.35),
-    darkMat,
-    0,
-    1.05,
-    -1.55,
-    group
-  );
-
-  const fifthWheel = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.55, 0.55, 0.12, 20),
-    chromeMat
-  );
-
-  fifthWheel.rotation.x = Math.PI / 2;
-
-  fifthWheel.position.set(
-    0,
-    1.20,
-    -1.70
-  );
-
-  fifthWheel.castShadow = true;
-
-  group.add(fifthWheel);
-
-  // -------------------------------------------------------------------
-  // RIMORCHIO
-  // -------------------------------------------------------------------
-
   const trailer = new THREE.Group();
+  chassis.add(tractor, trailer);
+  const {trim, chrome, black, darkSteel, glassClear, amber, plate} = A;
 
-  group.add(trailer);
+  // --- telaio e cofano ---
+  vb(tractor, bodyDarkMat, 2.5, 0.55, 2.35, 0, 1.25, -0.25);
+  vb(tractor, bodyMat, 2.5, 0.45, 1.0, 0, 1.7, 0.45);
+  vb(tractor, bodyMat, 2.5, 0.45, 0.55, 0, 1.7, -1.1);
 
-  box(
-    new THREE.BoxGeometry(2.45, 0.28, 6.8),
-    darkMat,
-    0,
-    0.86,
-    -5.05,
-    trailer
-  );
+  // --- struttura cabina ---
+  [[-1.11, 0.72], [1.11, 0.72], [-1.11, -1.12], [1.11, -1.12]].forEach(([x, z]) =>
+    vb(tractor, bodyMat, 0.28, 1.65, 0.42, x, 2.4, z));
+  vb(tractor, bodyMat, 2.5, 0.42, 2.35, 0, 3.12, -0.2);
+  vb(tractor, trim, 2.48, 0.18, 2.38, 0, 3.38, -0.2);
+  // deflettore sul tetto + luci di posizione
+  vb(tractor, bodyMat, 2.3, 0.45, 0.5, 0, 3.7, -0.9);
+  [-0.7, 0, 0.7].forEach(x => vb(tractor, amber, 0.2, 0.1, 0.1, x, 3.5, 0.95, false));
 
-  box(
-    new THREE.BoxGeometry(2.72, 2.45, 6.7),
-    bodyMat,
-    0,
-    2.05,
-    -5.0,
-    trailer
-  );
+  // --- vetri ---
+  const glassPane = (w, h, x, y, z, ry, rx = 0) => {
+    const m = new THREE.Mesh(vPlane(w, h), glassClear);
+    m.position.set(x, y, z);
+    m.rotation.y = ry;
+    m.rotation.x = rx;
+    tractor.add(m);
+  };
+  glassPane(1.9, 0.86, 0, 2.48, 0.94, 0, -0.08);
+  glassPane(1.25, 0.9, -1.255, 2.45, -0.18, Math.PI / 2);
+  glassPane(1.25, 0.9, 1.255, 2.45, -0.18, -Math.PI / 2);
+  glassPane(1.65, 0.72, 0, 2.45, -1.34, Math.PI);
+  vb(tractor, trim, 1.95, 0.09, 0.14, 0, 2.94, 0.92);
+  vb(tractor, trim, 0.1, 1.05, 0.12, -1.25, 2.43, 0.72);
+  vb(tractor, trim, 0.1, 1.05, 0.12, 1.25, 2.43, 0.72);
 
-  box(
-    new THREE.BoxGeometry(2.76, 0.32, 6.78),
-    bodyDarkMat,
-    0,
-    0.95,
-    -5.0,
-    trailer
-  );
+  // --- griglia ---
+  vb(tractor, chrome, 1.8, 0.78, 0.12, 0, 1.72, 1.48);
+  vb(tractor, black, 1.5, 0.56, 0.08, 0, 1.72, 1.56);
+  for (let i = -4; i <= 4; i++) vb(tractor, chrome, 0.045, 0.48, 0.04, i * 0.17, 1.72, 1.61, false);
+  vb(tractor, chrome, 0.38, 0.16, 0.05, 0, 1.72, 1.66, false);
 
-  box(
-    new THREE.BoxGeometry(2.8, 0.18, 6.85),
-    trimMat,
-    0,
-    3.34,
-    -5.0,
-    trailer
-  );
+  // --- paraurti, fari ---
+  vb(tractor, trim, 2.6, 0.3, 0.5, 0, 0.92, 1.55);
+  vb(tractor, chrome, 2.25, 0.1, 0.5, 0, 1.04, 1.73);
+  [[-0.78, 1.72, 1.59, 0.52, 0.3], [0.78, 1.72, 1.59, 0.52, 0.3], [-0.94, 1.18, 1.62, 0.24, 0.17], [0.94, 1.18, 1.62, 0.24, 0.17]]
+    .forEach(([x, y, z, w, h]) => u.headlightBulbs.push(vb(tractor, hlMat, w, h, 0.1, x, y, z, false)));
+  vb(tractor, plate, 0.55, 0.14, 0.02, 0, 0.92, 1.82, false);
 
-  // -------------------------------------------------------------------
-  // FASCE LATERALI
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(0.06, 0.14, 6.45),
-    chromeMat,
-    -1.37,
-    2.72,
-    -5.0,
-    trailer
-  );
-
-  box(
-    new THREE.BoxGeometry(0.06, 0.14, 6.45),
-    chromeMat,
-    1.37,
-    2.72,
-    -5.0,
-    trailer
-  );
-
-  // -------------------------------------------------------------------
-  // PANNELLI LATERALI
-  // -------------------------------------------------------------------
-
-  for (let i = 0; i < 6; i++) {
-
-    const z = -2.35 - i * 1.05;
-
-    box(
-      new THREE.BoxGeometry(0.045, 2.05, 0.035),
-      trimMat,
-      -1.385,
-      2.0,
-      z,
-      trailer
-    );
-
-    box(
-      new THREE.BoxGeometry(0.045, 2.05, 0.035),
-      trimMat,
-      1.385,
-      2.0,
-      z,
-      trailer
-    );
-
-  }
-
-  // -------------------------------------------------------------------
-  // POSTERIORE RIMORCHIO
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(2.62, 2.35, 0.1),
-    bodyDarkMat,
-    0,
-    2.05,
-    -8.38,
-    trailer
-  );
-
-  box(
-    new THREE.BoxGeometry(1.27, 2.15, 0.08),
-    bodyMat,
-    -0.66,
-    2.05,
-    -8.45,
-    trailer
-  );
-
-  box(
-    new THREE.BoxGeometry(1.27, 2.15, 0.08),
-    bodyMat,
-    0.66,
-    2.05,
-    -8.45,
-    trailer
-  );
-
-  box(
-    new THREE.BoxGeometry(0.05, 2.05, 0.1),
-    trimMat,
-    0,
-    2.05,
-    -8.5,
-    trailer
-  );
-
-  // -------------------------------------------------------------------
-  // MANIGLIE
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(0.08, 0.42, 0.08),
-    chromeMat,
-    -0.1,
-    2.0,
-    -8.55,
-    trailer
-  );
-
-  box(
-    new THREE.BoxGeometry(0.08, 0.42, 0.08),
-    chromeMat,
-    0.1,
-    2.0,
-    -8.55,
-    trailer
-  );
-
-  // -------------------------------------------------------------------
-  // PARAURTI POSTERIORE
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(2.72, 0.25, 0.35),
-    trimMat,
-    0,
-    0.72,
-    -8.55,
-    trailer
-  );
-
-  box(
-    new THREE.BoxGeometry(2.35, 0.1, 0.25),
-    chromeMat,
-    0,
-    0.82,
-    -8.72,
-    trailer
-  );
-
-  // -------------------------------------------------------------------
-  // FANALI POSTERIORI
-  // -------------------------------------------------------------------
-
-  box(
-    new THREE.BoxGeometry(0.25, 0.42, 0.08),
-    redLightMat,
-    -1.1,
-    1.45,
-    -8.58,
-    trailer
-  );
-
-  box(
-    new THREE.BoxGeometry(0.25, 0.42, 0.08),
-    redLightMat,
-    1.1,
-    1.45,
-    -8.58,
-    trailer
-  );
-
-  // -------------------------------------------------------------------
-  // RUOTE
-  // -------------------------------------------------------------------
-
-  const wheelGeo = new THREE.CylinderGeometry(
-    0.55,
-    0.55,
-    0.46,
-    18
-  );
-
-  const wheelPositions = [
-
-    // Motrice
-    [-1.35, 0.55, 0.72],
-    [1.35, 0.55, 0.72],
-
-    // Rimorchio
-    [-1.37, 0.55, -4.45],
-    [1.37, 0.55, -4.45],
-
-    [-1.37, 0.55, -5.75],
-    [1.37, 0.55, -5.75],
-
-    [-1.37, 0.55, -7.0],
-    [1.37, 0.55, -7.0]
-  ];
-
-  group.userData.wheels = [];
-
-  wheelPositions.forEach(p => {
-
-    const tire = new THREE.Mesh(
-      wheelGeo,
-      rubberMat
-    );
-
-    tire.rotation.z = Math.PI / 2;
-
-    tire.position.set(
-      p[0],
-      p[1],
-      p[2]
-    );
-
-    tire.castShadow = true;
-
-    group.add(tire);
-
-    group.userData.wheels.push(tire);
-
-    const hub = new THREE.Mesh(
-      new THREE.CylinderGeometry(
-        0.22,
-        0.22,
-        0.48,
-        12
-      ),
-      hubMat
-    );
-
-    hub.rotation.z = Math.PI / 2;
-
-    hub.position.copy(tire.position);
-
-    group.add(hub);
-
+  // --- specchi, pedane, serbatoi, fumaioli ---
+  [-1, 1].forEach(s => {
+    vb(tractor, trim, 0.12, 0.12, 0.7, s * 1.43, 2.48, 0.65);
+    vb(tractor, black, 0.2, 0.38, 0.14, s * 1.57, 2.6, 0.68);
+    vb(tractor, trim, 0.3, 0.18, 1.55, s * 1.3, 0.98, -0.3);
+    const tank = new THREE.Mesh(A.cyl, chrome);
+    tank.scale.set(0.28, 1.55 / 2 * 2 * 0.5, 0.28);
+    tank.scale.set(0.28, 1.55, 0.28);
+    tank.rotation.z = Math.PI / 2;
+    tank.position.set(s * 1.3, 0.92, -0.72);
+    tank.castShadow = true;
+    tractor.add(tank);
+    const stack = new THREE.Mesh(A.cyl, chrome);
+    stack.scale.set(0.07, 2.4, 0.07);
+    stack.position.set(s * 1.05, 2.2, -1.55);
+    tractor.add(stack);
   });
 
-  // -------------------------------------------------------------------
-  // FARI DINAMICI
-  // -------------------------------------------------------------------
+  // --- selletta ---
+  vb(chassis, darkSteel, 1.35, 0.38, 1.35, 0, 1.05, -1.55);
+  const fifth = new THREE.Mesh(A.cyl, chrome);
+  fifth.scale.set(0.55, 0.12, 0.55);
+  fifth.rotation.x = Math.PI / 2;
+  fifth.position.set(0, 1.2, -1.7);
+  chassis.add(fifth);
 
-  const truckHeadlightBulbMat = new THREE.MeshBasicMaterial({
-    color: 0xfff1c7
+  // --- rimorchio ---
+  vb(trailer, darkSteel, 2.45, 0.28, 6.8, 0, 0.86, -5.05);
+  vb(trailer, bodyMat, 2.72, 2.45, 6.7, 0, 2.05, -5.0);
+  vb(trailer, bodyDarkMat, 2.76, 0.32, 6.78, 0, 0.95, -5.0);
+  vb(trailer, trim, 2.8, 0.18, 6.85, 0, 3.34, -5.0);
+  [-1, 1].forEach(s => {
+    vb(trailer, chrome, 0.06, 0.14, 6.45, s * 1.37, 2.72, -5.0, false);
+    for (let i = 0; i < 6; i++) vb(trailer, trim, 0.045, 2.05, 0.035, s * 1.385, 2.0, -2.35 - i * 1.05, false);
+    for (let i = 0; i < 5; i++) vb(trailer, amber, 0.04, 0.08, 0.16, s * 1.41, 1.0, -3.0 - i * 1.2, false); // luci di ingombro
+    vb(trailer, black, 0.7, 0.45, 0.03, s * 1.1, 0.45, -7.7, false); // paraspruzzi
   });
 
-  group.userData.headlightBulbs = [];
+  // --- retro ---
+  vb(trailer, bodyDarkMat, 2.62, 2.35, 0.1, 0, 2.05, -8.38);
+  vb(trailer, bodyMat, 1.27, 2.15, 0.08, -0.66, 2.05, -8.45);
+  vb(trailer, bodyMat, 1.27, 2.15, 0.08, 0.66, 2.05, -8.45);
+  vb(trailer, trim, 0.05, 2.05, 0.1, 0, 2.05, -8.5);
+  vb(trailer, chrome, 0.08, 0.42, 0.08, -0.1, 2.0, -8.55, false);
+  vb(trailer, chrome, 0.08, 0.42, 0.08, 0.1, 2.0, -8.55, false);
+  vb(trailer, trim, 2.72, 0.25, 0.35, 0, 0.72, -8.55);
+  vb(trailer, chrome, 2.35, 0.1, 0.25, 0, 0.82, -8.72);
+  vb(trailer, plate, 0.55, 0.14, 0.02, 0, 0.72, -8.74, false);
+  vb(trailer, plate, 2.3, 0.08, 0.03, 0, 1.15, -8.6, false); // strisce catarifrangenti
+  vb(trailer, brakeMat, 0.25, 0.42, 0.08, -1.1, 1.45, -8.58, false);
+  vb(trailer, brakeMat, 0.25, 0.42, 0.08, 1.1, 1.45, -8.58, false);
 
-  const truckHeadlightPositions = [
-    [-0.78, 1.72, 1.64],
-    [0.78, 1.72, 1.64]
-  ];
+  // --- ruote (le prime due sono le anteriori sterzanti) ---
+  addVehicleWheels(group, [
+    [-1.35, 0.72], [1.35, 0.72],
+    [-1.37, -4.45], [1.37, -4.45],
+    [-1.37, -5.75], [1.37, -5.75],
+    [-1.37, -7.0], [1.37, -7.0]
+  ], 0.55, 0.46);
 
-  truckHeadlightPositions.forEach(p => {
+  // --- fari dinamici ---
+  u.beamPower = 35;
+  addVehicleBeam(group, [0, 1.72, 1.66], 0, [0, 1.0, 18]);
 
-    const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.13, 10, 10),
-      truckHeadlightBulbMat.clone()
-    );
+  // --- portiere ---
+  const doors = createDoors(2.8, 2.4, 3.0, bodyDarkMat.color.getHex(), {x: 1.27, y: 2.0, z: 0.85, h: 1.55, l: 1.3});
+  registerBodyMat(group, doors.left.material);
+  registerBodyMat(group, doors.right.material);
+  chassis.add(doors.left.pivot, doors.right.pivot);
+  u.doors = doors;
 
-    bulb.position.set(
-      p[0],
-      p[1],
-      p[2]
-    );
-
-    tractor.add(bulb);
-
-    group.userData.headlightBulbs.push(bulb);
-
-  });
-
-  const truckBeam = new THREE.SpotLight(
-    0xfff0c2,
-    35,
-    32,
-    Math.PI / 5,
-    0.75,
-    1.2
-  );
-
-  truckBeam.position.set(
-    0,
-    1.72,
-    1.66
-  );
-
-  const truckBeamTarget = new THREE.Object3D();
-
-  truckBeamTarget.position.set(
-    0,
-    1.0,
-    18
-  );
-
-  tractor.add(truckBeam);
-  tractor.add(truckBeamTarget);
-
-  truckBeam.target = truckBeamTarget;
-
-  truckBeam.castShadow = false;
-
-  group.userData.headlight = truckBeam;
-
-  // -------------------------------------------------------------------
-  // PORTIERE
-  // -------------------------------------------------------------------
-
-  const doors = createDoors(
-    2.8,
-    2.4,
-    3.0,
-    bodyDarkMat.color.getHex()
-  );
-
-  doors.left.pivot.position.set(
-    -1.27,
-    1.35,
-    -0.15
-  );
-
-  doors.right.pivot.position.set(
-    1.27,
-    1.35,
-    -0.15
-  );
-
-  group.add(
-    doors.left.pivot,
-    doors.right.pivot
-  );
-
-  group.userData.doors = doors;
-
-  // -------------------------------------------------------------------
-  // USER DATA
-  // -------------------------------------------------------------------
-
-  group.userData.hasDriver = false;
-  group.userData.driverMesh = null;
-
-  group.userData.vx = 0;
-  group.userData.vz = 0;
-
-  group.userData.speedMult = 1;
-  group.userData.collisionCooldown = 0;
-
-  group.userData.isWrecked = false;
-  group.userData.breakEffects = null;
-
-  group.userData.isClosedTruck = true;
-  group.userData.isTruck = true;
-  group.userData.playerDrivable = true;
-
-  group.userData.vehicleType = 'closedTruck';
-
-  group.userData.collisionRadius = 2.8;
+  // --- dati di gioco ---
+  u.hasDriver = false;
+  u.driverMesh = null;
+  u.vx = 0;
+  u.vz = 0;
+  u.health = 100;
+  u.speedMult = 1;
+  u.collisionCooldown = 0;
+  u.isWrecked = false;
+  u.breakEffects = null;
+  u.currentSpeed = 0;
+  u.rollScale = 0.35;
+  u.engineAnchor = [0, 2.1, 1.2];
+  u.isClosedTruck = true;
+  u.isTruck = true;
+  u.playerDrivable = true;
+  u.vehicleType = 'closedTruck';
+  u.collisionRadius = 2.8;
 
   scene.add(group);
-
   return group;
 }
 
@@ -1175,66 +854,9 @@ function buildCar() {
 }
 
 // ---------------------------------------------------------------------
-// PLAYER (a piedi)
+// >>> QUI lascia le TUE buildPlayer / createPlayerWeaponMesh /
+// >>> updatePlayerWeaponMesh, invariate.
 // ---------------------------------------------------------------------
-function buildPlayer() {
-  player = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({color: 0x2255cc});
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.2, 10), bodyMat);
-  body.position.y = 1.0; body.castShadow = true;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 10), new THREE.MeshStandardMaterial({color: 0xffd9b3}));
-  head.position.y = 1.85; head.castShadow = true;
-  player.add(body, head);
-  addHumanoidLimbs(player, bodyMat, 1.2);
-  addSimpleFace(player, 1.85, 1.12);
-  player.position.copy(PLAYER_HOME);
-  scene.add(player);
-  updatePlayerWeaponMesh();
-}
-
-function createPlayerWeaponMesh(weaponKey) {
-  const weapon = new THREE.Group();
-  const material = new THREE.MeshStandardMaterial({color: 0x171717, metalness: 0.65, roughness: 0.35});
-  const barrelMaterial = new THREE.MeshStandardMaterial({color: 0x050505, metalness: 0.8, roughness: 0.25});
-  const specifications = {
-    pistol: {body: [0.14, 0.18, 0.42], barrel: [0.08, 0.08, 0.24], barrelZ: 0.3, handle: [0.12, 0.28, 0.14]},
-    smg: {body: [0.16, 0.2, 0.5], barrel: [0.07, 0.07, 0.34], barrelZ: 0.4, handle: [0.12, 0.3, 0.16]},
-    rifle: {body: [0.16, 0.2, 0.7], barrel: [0.07, 0.07, 0.58], barrelZ: 0.62, handle: [0.13, 0.34, 0.18]},
-    shotgun: {body: [0.18, 0.22, 0.58], barrel: [0.1, 0.1, 0.65], barrelZ: 0.6, handle: [0.14, 0.34, 0.2]}
-  }[weaponKey] || null;
-  if (!specifications) return weapon;
-
-  const body = new THREE.Mesh(new THREE.BoxGeometry(...specifications.body), material);
-  const barrel = new THREE.Mesh(new THREE.BoxGeometry(...specifications.barrel), barrelMaterial);
-  barrel.position.z = specifications.barrelZ;
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(...specifications.handle), material);
-  handle.position.set(0, -0.18, -0.08);
-  weapon.add(body, barrel, handle);
-  if (weaponKey !== 'pistol') {
-    const foreGrip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, 0.12), material);
-    foreGrip.position.set(0, -0.1, specifications.barrelZ * 0.6);
-    weapon.add(foreGrip);
-    weapon.userData.foreGrip = foreGrip;
-  }
-  weapon.position.set(0, 0.18, 0.08);
-  weapon.rotation.set(0, 0, 0);
-  weapon.userData.weaponKey = weaponKey;
-  return weapon;
-}
-
-function updatePlayerWeaponMesh() {
-  if (!player) return;
-  if (player.userData.weaponMesh && player.userData.weaponMesh.parent) {
-    player.userData.weaponMesh.parent.remove(player.userData.weaponMesh);
-  }
-  player.userData.weaponMesh = createPlayerWeaponMesh(currentWeapon);
-  const leftHand = player.userData.limbs && player.userData.limbs.leftHand;
-  if (leftHand) {
-    leftHand.add(player.userData.weaponMesh);
-  } else {
-    player.add(player.userData.weaponMesh);
-  }
-}
 
 // ---------------------------------------------------------------------
 // AUTO CIVILI RUBABILI
@@ -1242,12 +864,23 @@ function updatePlayerWeaponMesh() {
 function createCivilianDriverMesh() {
   const g = new THREE.Group();
   const colors = [0xffa500, 0x66cc66, 0xcc6699, 0xffffff, 0x999999, 0x00cccc];
+  const skins = [0xffd9b3, 0xe8b98a, 0xc68642, 0x8d5524, 0x5c3a21];
+  const hairs = [0x1a1410, 0x3b2a1a, 0x8a6a3a, 0xc9c9c9, 0x6b2b1a];
   const mat = new THREE.MeshStandardMaterial({color: colors[Math.floor(Math.random() * colors.length)]});
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.6, 8), mat);
   body.position.y = 1.15;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), new THREE.MeshStandardMaterial({color: 0xffd9b3}));
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.24, 8, 8),
+    new THREE.MeshStandardMaterial({color: skins[Math.floor(Math.random() * skins.length)]})
+  );
   head.position.y = 1.62;
-  g.add(body, head);
+  const hair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.25, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshStandardMaterial({color: hairs[Math.floor(Math.random() * hairs.length)], roughness: 0.9})
+  );
+  hair.position.y = 1.64;
+  hair.rotation.x = -0.25;
+  g.add(body, head, hair);
   addHumanoidLimbs(g, mat, 1.1);
   g.userData.isCivilian = true;
   g.userData.seated = true;
@@ -1281,67 +914,166 @@ function randomTrafficWaypoint(vehicle) {
   return verticalRoad ? {x: roadX, z: alongRoad} : {x: alongRoad, z: roadZ};
 }
 
-function spawnCivilianCars(n, candidateFactory = randomParkingSpot) {
-  const palette = [0x2f6fd9, 0xdadada, 0x2fa85a, 0xd9c62f, 0x8a4fd9, 0xd96b2f, 0x2f2f2f];
+function pickCivilianVehicleType() {
+  const r = Math.random();
+  if (r < 0.10) return 'supercar';
+  if (r < 0.32) return 'truck';
+  if (r < 0.55) return 'suv';
+  if (r < 0.78) return 'hatch';
+  return 'sedan';
+}
+
+function spawnCivilianCars(n, candidateFactory = randomParkingSpot, forcedType = null) {
+  const palette = [0x2f6fd9, 0xdadada, 0x2fa85a, 0xd9c62f, 0x8a4fd9, 0xd96b2f, 0x2f2f2f, 0xb5231f, 0x1f3d7a];
   for (let i = 0; i < n; i++) {
     const color = palette[Math.floor(Math.random() * palette.length)];
-    const isSupercar = Math.random() < 0.1;
-    const isClosedTruck = !isSupercar && Math.random() < 0.3;
-    const v = isSupercar ? buildSupercar(color) : (isClosedTruck ? buildClosedTruck(color) : buildVehicle(color));
+    const type = forcedType || pickCivilianVehicleType();
+    const isTruck = type === 'truck';
+    const v = type === 'supercar' ? buildSupercar(color)
+      : isTruck ? buildClosedTruck(color)
+      : buildVehicle(color, type);
     const spot = findSafeVehiclePosition(v, attempt => candidateFactory(attempt, i));
     if (!spot) {
       scene.remove(v);
+      disposeVehicle(v);
       continue;
     }
     v.position.set(spot.x, 0, spot.z);
     v.rotation.y = spot.rot;
 
     const driver = createCivilianDriverMesh();
-    if (isClosedTruck) {
+    if (isTruck) {
       driver.position.set(0, 0.7, 0.1);
       driver.scale.set(1.12, 1.12, 1.12);
     } else {
-      driver.position.set(-0.4, 0, 0.3);
-      driver.scale.set(1, 1, 1);
+      const seat = v.userData.seat;
+      driver.position.set(seat.x, seat.y, seat.z);
+      driver.scale.setScalar(seat.s);
     }
     v.add(driver);
     v.userData.hasDriver = true;
     v.userData.driverMesh = driver;
 
-    // traffico: l'auto gira per la città finché ha un autista vivo a bordo
+    // traffico: l'auto gira per la citta' finche' ha un autista vivo a bordo
     v.userData.trafficAxis = Math.abs(Math.sin(spot.rot)) < 0.5 ? 'vertical' : 'horizontal';
     v.userData.waypoint = randomTrafficWaypoint(v);
-    v.userData.driveSpeed = isSupercar ? 35 + Math.random() * 12 : (isClosedTruck ? 12 + Math.random() * 4 : 18 + Math.random() * 8);
+    v.userData.driveSpeed = type === 'supercar' ? 35 + Math.random() * 12
+      : isTruck ? 12 + Math.random() * 4
+      : type === 'suv' ? 17 + Math.random() * 7
+      : 18 + Math.random() * 8;
 
     worldVehicles.push(v);
   }
 }
 
-function updateTraffic(dt) {
-  for (const v of worldVehicles) {
-    if (!v.userData.hasDriver) continue; // autista morto o auto rubata: resta ferma dov'è
-    if (v === car && mode === 'car') continue; // per sicurezza, non capita mai insieme a hasDriver
+// ---------------------------------------------------------------------
+// TRAFFICO
+// ---------------------------------------------------------------------
+// Distanza dall'ostacolo piu' vicino davanti al veicolo (Infinity se libero)
+function scanObstacleAhead(v) {
+  const fx = Math.sin(v.rotation.y), fz = Math.cos(v.rotation.y);
+  const reach = 5 + Math.max(0, v.userData.currentSpeed || 0) * 0.55;
+  const halfW = 1.5;
+  let best = Infinity;
+  const check = (px, pz, radius) => {
+    const rx = px - v.position.x, rz = pz - v.position.z;
+    const along = rx * fx + rz * fz;
+    if (along < 1 || along > reach + radius) return;
+    if (Math.abs(rx * fz - rz * fx) > halfW + radius) return;
+    if (along - radius < best) best = along - radius;
+  };
+  for (const o of worldVehicles) {
+    if (o === v) continue;
+    check(o.position.x, o.position.z, (o.userData.collisionRadius || 2.2) * 0.6);
+  }
+  if (TRAFFIC_BRAKES_FOR_PEDESTRIANS) {
+    for (const p of pedestrians) {
+      if (p.alive) check(p.mesh.position.x, p.mesh.position.z, 0.5);
+    }
+    if (mode === 'foot' && player) check(player.position.x, player.position.z, 0.5);
+  }
+  return best;
+}
 
-    const wp = v.userData.waypoint;
+// Fa fuggire l'auto per un po' (da chiamare quando viene sparata/urtata)
+function panicVehicle(vehicle, seconds = 6) {
+  const u = vehicle.userData;
+  if (!u.hasDriver || u.isWrecked) return;
+  u.panic = seconds;
+  u.waypoint = randomTrafficWaypoint(vehicle);
+}
+
+function updateTraffic(dt) {
+  const now = clock.elapsedTime;
+  for (const v of worldVehicles) {
+    const u = v.userData;
+    if (!u.hasDriver || u.isWrecked) continue; // autista morto o auto rubata: resta ferma dov'e'
+    if (v === car && mode === 'car') continue;
+
+    // scansione ostacoli a intervalli (risparmia CPU)
+    if (!u.nextScan || now >= u.nextScan) {
+      u.nextScan = now + 0.1 + Math.random() * 0.06;
+      u.obstacle = scanObstacleAhead(v);
+    }
+
+    const wp = u.waypoint;
     const dx = wp.x - v.position.x, dz = wp.z - v.position.z;
     const dist = Math.sqrt(dx * dx + dz * dz);
     if (dist < 3.5) {
-      v.userData.waypoint = randomTrafficWaypoint(v);
+      u.waypoint = randomTrafficWaypoint(v);
       continue;
     }
-    const targetAngle = Math.atan2(dx, dz);
-    let diff = targetAngle - v.rotation.y;
+
+    let diff = Math.atan2(dx, dz) - v.rotation.y;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    v.rotation.y += diff * Math.min(1, dt * 2.2);
 
-    const mv = slideMove(v.position.x, v.position.z, Math.sin(v.rotation.y) * v.userData.driveSpeed * vehicleSpeedMult(v) * dt, Math.cos(v.rotation.y) * v.userData.driveSpeed * vehicleSpeedMult(v) * dt, 1.6, v);
+    const panicking = (u.panic || 0) > 0;
+    if (panicking) u.panic -= dt;
+    const base = u.driveSpeed * vehicleSpeedMult(v) * (panicking ? 1.35 : 1);
+
+    // velocita' desiderata: rallenta in curva e davanti agli ostacoli
+    let target = base * (1 - 0.65 * Math.min(1, Math.abs(diff) / 1.2));
+    if (u.obstacle !== undefined && u.obstacle < Infinity) {
+      target = Math.min(target, Math.max(0, u.obstacle - 2.5) * 2.2);
+    }
+
+    // retromarcia di recupero
+    let steerDir = 1;
+    if ((u.reverseTimer || 0) > 0) {
+      u.reverseTimer -= dt;
+      target = -base * 0.35;
+      steerDir = -1;
+    } else {
+      // fermo troppo a lungo con la strada bloccata: prova a liberarsi
+      u.waitTimer = (target < 1 && base > 3) ? (u.waitTimer || 0) + dt : 0;
+      if (u.waitTimer > 3.5) {
+        u.waitTimer = 0;
+        u.reverseTimer = 0.9;
+        u.waypoint = randomTrafficWaypoint(v);
+      }
+    }
+
+    const prev = u.currentSpeed || 0;
+    const rate = target > prev ? 14 : 28; // accelerazione / frenata
+    const cs = prev + Math.max(-rate * dt, Math.min(rate * dt, target - prev));
+    u.currentSpeed = cs;
+
+    // lo sterzo agisce in proporzione alla velocita'
+    const grip = Math.min(1, Math.abs(cs) / 6 + 0.15);
+    v.rotation.y += diff * steerDir * Math.min(1, dt * 2.2) * grip;
+
+    const step = cs * dt;
+    const mv = slideMove(v.position.x, v.position.z, Math.sin(v.rotation.y) * step, Math.cos(v.rotation.y) * step, 1.6, v);
     v.position.x = mv.x; v.position.z = mv.z;
     if (mv.blocked) {
-      v.userData.waypoint = randomTrafficWaypoint(v);
-      v.rotation.y += (Math.random() < 0.5 ? 1 : -1) * Math.PI / 2;
+      u.currentSpeed *= 0.2;
+      u.reverseTimer = 0.9;
+      u.waypoint = randomTrafficWaypoint(v);
     }
-    v.userData.wheels.forEach(w => w.rotation.x -= v.userData.driveSpeed * dt * 2);
+
+    updateVehicleDynamics(v, dt, cs, Math.max(-1, Math.min(1, diff * 1.2)) * steerDir, (cs - prev) / Math.max(dt, 0.001));
+    setVehicleBrakeLights(v, target < cs - 2);
   }
 }
 

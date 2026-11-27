@@ -1,6 +1,6 @@
-﻿// CONFIG
+// CONFIG
 // ---------------------------------------------------------------------
-const BLOCKS = 8;              // griglia blocchi NxN
+const BLOCKS = 10;             // griglia blocchi NxN
 const BLOCK_SIZE = 50;         // dimensione blocco
 const ROAD_WIDTH = 10;         // larghezza strada
 const CITY_HALF = (BLOCKS * BLOCK_SIZE) / 2;
@@ -94,12 +94,14 @@ function pickPoliceModelKey(starLevel) {
 let scene, camera, renderer, clock;
 let sun, sunMesh, hemi;
 let starField;
+let graphicsQuality = 'high';
+let isMobileDevice = false;
 let dayTime = 0.35; // 0..1 ciclo giorno/notte
 let running = false;
 let paused = false;
 
 // entità
-let car, carSpeed = 0, carSteer = 0;
+let car, carSpeed = 0, carDriftVelocity = new THREE.Vector3();
 const PLAYER_BASE_MAX_SPEED = 24;
 const PLAYER_SUPERCAR_MAX_SPEED = 52;
 const PLAYER_TRUCK_MAX_SPEED = 15;
@@ -109,6 +111,7 @@ let mode = 'foot'; // 'foot' | 'car'
 // visuale / mira con il mouse
 let yaw = Math.PI;     // rotazione orizzontale della visuale (e del personaggio a piedi)
 let pitch = 0.08;       // rotazione verticale della visuale
+let cameraFrontView = false;
 let pointerLocked = false;
 let aiming = false;
 let touchMoveIntensity = 1;
@@ -124,6 +127,7 @@ let missionMarker = null;
 let bullets = []; // effetti visivi proiettile (linee brevi)
 let deathAnimations = [];
 let buildingsAABB = [];
+let mapLocations = [];
 
 const keys = {};
 let lastShotTime = -10;
@@ -138,14 +142,19 @@ const WEAPONS = {
   pistol: {name: 'Pistola', auto: false, magazine: 12, reloadTime: 0.9, fireDelay: 0.28, spread: 0.004, pellets: 1, range: 90, pedWanted: 2, copWanted: 1, crosshair: 'pistol'},
   smg: {name: 'Mitraglietta', auto: true, magazine: 30, reloadTime: 1.25, fireDelay: 0.09, spread: 0.028, pellets: 1, range: 70, pedWanted: 2, copWanted: 1, crosshair: 'smg'},
   rifle: {name: 'Fucile d\'Assalto', auto: true, magazine: 24, reloadTime: 1.35, fireDelay: 0.13, spread: 0.015, pellets: 1, range: 140, pedWanted: 2, copWanted: 1, crosshair: 'rifle'},
-  shotgun: {name: 'Fucile a Pompa', auto: false, magazine: 6, reloadTime: 1.1, fireDelay: 0.75, spread: 0.11, pellets: 7, range: 30, pedWanted: 3, copWanted: 2, crosshair: 'shotgun'}
+  shotgun: {name: 'Fucile a Pompa', auto: false, magazine: 6, reloadTime: 1.1, fireDelay: 0.75, spread: 0.11, pellets: 7, range: 30, pedWanted: 3, copWanted: 2, crosshair: 'shotgun'},
+  dynamite: {name: 'Dinamite', auto: false, magazine: 1, reloadTime: 1.2, fireDelay: 0.8, explosive: true, crosshair: 'pistol'}
 };
-const WEAPON_ORDER = ['pistol', 'smg', 'rifle', 'shotgun'];
+const WEAPON_ORDER = ['pistol', 'smg', 'rifle', 'shotgun', 'dynamite'];
 let currentWeapon = 'pistol';
 const ammo = Object.fromEntries(WEAPON_ORDER.map(key => [key, WEAPONS[key].magazine]));
 let isReloading = false;
 let reloadToken = 0;
 let emptyClickTime = -Infinity;
+let activeDynamites = [];
+let explosionEffects = [];
+let environmentDamageMarks = [];
+let destructibleStructures = [];
 
 function spreadDir(baseDir, spread) {
   if (spread <= 0) return baseDir.clone();
@@ -165,8 +174,14 @@ const state = {
   wanted: 0,
 };
 
-const PLAYER_HOME = new THREE.Vector3(-175, 0, -153);
-const CAR_SPAWN = new THREE.Vector3(-168, 0, -166);
+const PLAYER_HOME = new THREE.Vector3(-CITY_HALF + BLOCK_SIZE / 2, 0, -CITY_HALF + BLOCK_SIZE / 2 + 22);
+const CAR_SPAWN = new THREE.Vector3(-CITY_HALF + BLOCK_SIZE / 2 + 7, 0, -CITY_HALF + BLOCK_SIZE / 2 + 9);
+const POLICE_STATION_BLOCK = {i: BLOCKS - 1, j: BLOCKS - 1};
+const POLICE_STATION_POSITION = new THREE.Vector3(
+  -CITY_HALF + (POLICE_STATION_BLOCK.i + 0.5) * BLOCK_SIZE,
+  0,
+  -CITY_HALF + (POLICE_STATION_BLOCK.j + 0.5) * BLOCK_SIZE
+);
 
 function initAudio() { GameAudio.initAudio(); }
 function playGunshot(weaponKey) { GameAudio.playGunshot(weaponKey); }

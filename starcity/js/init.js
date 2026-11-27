@@ -35,7 +35,7 @@ function spawnPoliceCarsInFront(count) {
   return spawned;
 }
 
-function spawnCivilCarsInFront(count) {
+function spawnCivilCarsInFront(count, vehicleType = null) {
   const target = mode === 'car' ? car : player;
   const heading = mode === 'car' ? car.rotation.y : yaw;
   const forwardX = Math.sin(heading);
@@ -57,7 +57,7 @@ function spawnCivilCarsInFront(count) {
       z: target.position.z + forwardZ * distance + sideZ * sideOffset,
       rot: heading
     };
-  });
+  }, vehicleType);
 
   return worldVehicles.length - beforeCount;
 }
@@ -66,6 +66,25 @@ function executeConsoleCommand(command) {
   const parts = command.trim().split(/\s+/);
   const commandName = parts[0].toLowerCase();
   const objectName = parts[1] && parts[1].toLowerCase();
+
+  if (commandName === '/spawn' && objectName === 'supercar') {
+    const count = parts.length === 2 ? 1 : Number(parts[2]);
+    if (parts.length > 3 || (parts.length === 3 && !/^\d+$/.test(parts[2])) ||
+        !Number.isInteger(count) || count < 1 || count > 20) {
+      showToast('Uso: /spawn supercar [numero] (1-20)');
+      return;
+    }
+
+    const spawned = spawnCivilCarsInFront(count, 'supercar');
+    if (spawned === count) {
+      showToast(`Spawnate ${spawned} supercar davanti a te`);
+    } else if (spawned > 0) {
+      showToast(`Spawnate ${spawned} su ${count}: spazio insufficiente`);
+    } else {
+      showToast('Impossibile spawnare supercar: spazio insufficiente');
+    }
+    return;
+  }
 
   if (commandName === '/spawn' && (objectName === 'policecar' || objectName === 'civilcar')) {
     const count = Number(parts[2]);
@@ -138,18 +157,72 @@ function executeConsoleCommand(command) {
   showToast('Comando non riconosciuto');
 }
 
+const GRAPHICS_QUALITY_STORAGE_KEY = 'starcity-graphics-quality';
+const GRAPHICS_QUALITY_SETTINGS = {
+  low: {pixelRatio: 0.8, shadowMapSize: 512, shadows: false},
+  medium: {pixelRatio: 1.25, shadowMapSize: 1024, shadows: true},
+  high: {pixelRatio: null, shadowMapSize: 2048, shadows: true}
+};
+
+function applyGraphicsQuality() {
+  const settings = GRAPHICS_QUALITY_SETTINGS[graphicsQuality];
+  if (!settings || !renderer) return;
+
+  const originalPixelRatio = isMobileDevice ? 1.5 : 2;
+  const pixelRatio = settings.pixelRatio === null
+    ? Math.min(window.devicePixelRatio, originalPixelRatio)
+    : Math.min(window.devicePixelRatio, settings.pixelRatio);
+  renderer.setPixelRatio(pixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+
+  if (sun) {
+    renderer.shadowMap.enabled = settings.shadows && !isMobileDevice;
+    sun.castShadow = renderer.shadowMap.enabled;
+    if (sun.shadow.mapSize.x !== settings.shadowMapSize) {
+      sun.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
+      if (sun.shadow.map) {
+        sun.shadow.map.dispose();
+        sun.shadow.map = null;
+      }
+    }
+  }
+}
+
+function initializeGraphicsQuality() {
+  const qualitySelect = document.getElementById('graphics-quality-select');
+  try {
+    const savedQuality = localStorage.getItem(GRAPHICS_QUALITY_STORAGE_KEY);
+    if (Object.prototype.hasOwnProperty.call(GRAPHICS_QUALITY_SETTINGS, savedQuality)) {
+      graphicsQuality = savedQuality;
+    }
+  } catch (error) {
+    console.warn('Impossibile leggere la qualità grafica salvata.', error);
+  }
+
+  qualitySelect.value = graphicsQuality;
+  qualitySelect.addEventListener('change', () => {
+    if (!Object.prototype.hasOwnProperty.call(GRAPHICS_QUALITY_SETTINGS, qualitySelect.value)) return;
+    graphicsQuality = qualitySelect.value;
+    applyGraphicsQuality();
+    try {
+      localStorage.setItem(GRAPHICS_QUALITY_STORAGE_KEY, graphicsQuality);
+    } catch (error) {
+      console.warn('Impossibile salvare la qualità grafica.', error);
+    }
+  });
+  applyGraphicsQuality();
+}
+
 function init() {
   scene = new THREE.Scene();
   clock = new THREE.Clock();
 
-  const isMobile = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 900;
+  isMobileDevice = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 900;
 
   camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 2000);
 
   renderer = new THREE.WebGLRenderer({antialias: true});
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
-  renderer.shadowMap.enabled = !isMobile;
   document.getElementById('game-container').appendChild(renderer.domElement);
 
   hemi = new THREE.HemisphereLight(0x99bbff, 0x223311, 0.65);
@@ -158,13 +231,14 @@ function init() {
   sun = new THREE.DirectionalLight(0xffffff, 1.0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -150;
-  sun.shadow.camera.right = 150;
-  sun.shadow.camera.top = 150;
-  sun.shadow.camera.bottom = -150;
+  sun.shadow.camera.left = -CITY_HALF;
+  sun.shadow.camera.right = CITY_HALF;
+  sun.shadow.camera.top = CITY_HALF;
+  sun.shadow.camera.bottom = -CITY_HALF;
   sun.shadow.camera.far = 500;
   scene.add(sun);
   scene.add(sun.target);
+  initializeGraphicsQuality();
 
   sunMesh = new THREE.Mesh(
     new THREE.SphereGeometry(8, 16, 16),
@@ -182,9 +256,21 @@ function init() {
   buildCar();
   buildPlayer();
   spawnCivilianCars(22);
+  updateWeaponInventory();
 
   window.addEventListener('resize', onResize);
   const commandInput = document.getElementById('command-input');
+  const commandConsole = document.getElementById('command-console');
+  const inventoryBar = document.getElementById('inventory-bar');
+
+  const setConsoleVisible = visible => {
+    if (!commandConsole || !inventoryBar) return;
+    commandConsole.classList.toggle('console-visible', visible);
+    inventoryBar.style.display = visible ? 'none' : '';
+    if (!visible && commandInput) {
+      commandInput.blur();
+    }
+  };
 
   if (commandInput) {
     commandInput.addEventListener('keydown', e => {
@@ -194,27 +280,33 @@ function init() {
           executeConsoleCommand(value);
           commandInput.value = '';
         }
-        commandInput.blur();
+        setConsoleVisible(false);
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        setConsoleVisible(false);
       }
       if (e.key === 'Escape') {
-        commandInput.blur();
+        setConsoleVisible(false);
       }
     });
   }
 
   window.addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
-    if (document.activeElement === commandInput) {
-      if (key === 'escape') {
-        commandInput.blur();
+    if (key === 'tab') {
+      e.preventDefault();
+      const consoleVisible = commandConsole && commandConsole.classList.contains('console-visible');
+      setConsoleVisible(!consoleVisible);
+      if (!consoleVisible && commandInput) {
+        commandInput.focus();
+        commandInput.select();
       }
       return;
     }
-    if (key === 'tab') {
-      e.preventDefault();
-      if (commandInput) {
-        commandInput.focus();
-        commandInput.select();
+    if (document.activeElement === commandInput) {
+      if (key === 'escape') {
+        setConsoleVisible(false);
       }
       return;
     }
@@ -232,8 +324,6 @@ function init() {
   });
   setupMouseLook();
   setupTouchControls();
-
-  animate();
 
   window.editorScene = scene;
   window.editorCamera = camera;

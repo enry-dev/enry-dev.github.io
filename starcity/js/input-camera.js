@@ -1,4 +1,4 @@
-﻿// MOUSE LOOK / MIRA
+// MOUSE LOOK / MIRA
 // ---------------------------------------------------------------------
 function setupMouseLook() {
   const canvas = renderer.domElement;
@@ -420,7 +420,7 @@ function updateAmmoHUD() {
 }
 
 function updatePlayerVisibility() {
-  player.visible = (mode === 'foot' && !aiming);
+  player.visible = (mode === 'foot' && !aiming) || (mode === 'car' && !!(car && car.userData.driverMesh === player));
 }
 
 function onResize() {

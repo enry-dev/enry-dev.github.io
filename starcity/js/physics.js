@@ -19,8 +19,8 @@ function collidesBuilding(x, z, margin) {
 function collidesBuildingForVehicle(vehicle, x, z) {
   const sin = Math.sin(vehicle.rotation.y);
   const cos = Math.cos(vehicle.rotation.y);
-  const halfWidth = vehicle.userData.vehicleType === 'closedTruck' ? 1.7 : VEHICLE_HALF_WIDTH;
-  const halfLength = vehicle.userData.vehicleType === 'closedTruck' ? 4.8 : VEHICLE_HALF_LENGTH;
+  const {halfWidth, halfLength} = getVehicleCollisionSize(vehicle);
+  const center = getVehicleCollisionCenter(vehicle, x, z);
   const projectionX = halfWidth * Math.abs(cos) + halfLength * Math.abs(sin);
   const projectionZ = halfWidth * Math.abs(sin) + halfLength * Math.abs(cos);
 
@@ -30,8 +30,8 @@ function collidesBuildingForVehicle(vehicle, x, z) {
 
     const halfX = (building.maxX - building.minX) / 2;
     const halfZ = (building.maxZ - building.minZ) / 2;
-    const deltaX = x - (building.minX + building.maxX) / 2;
-    const deltaZ = z - (building.minZ + building.maxZ) / 2;
+    const deltaX = center.x - (building.minX + building.maxX) / 2;
+    const deltaZ = center.z - (building.minZ + building.maxZ) / 2;
 
     if (Math.abs(deltaX * sin + deltaZ * cos) > halfLength + halfX * Math.abs(sin) + halfZ * Math.abs(cos)) continue;
     if (Math.abs(deltaX * cos - deltaZ * sin) > halfWidth + halfX * Math.abs(cos) + halfZ * Math.abs(sin)) continue;
@@ -135,19 +135,41 @@ function getVehicleAxes(vehicle) {
 
 function getVehicleCollisionSize(vehicle) {
   if (!vehicle || !vehicle.userData) return {halfWidth: VEHICLE_HALF_WIDTH, halfLength: VEHICLE_HALF_LENGTH, centerOffset: {x: 0, z: 0}};
+  if (vehicle.userData.isBike && vehicle.userData.bikeSpec) {
+    const spec = vehicle.userData.bikeSpec;
+    const scale = vehicle.scale.x;
+    return {
+      halfWidth: spec.collisionHalfWidth * scale,
+      halfLength: spec.collisionHalfLength * scale,
+      centerOffset: {x: 0, z: (spec.collisionCenterZ || 0) * scale}
+    };
+  }
   if (vehicle.userData.vehicleType === 'closedTruck') {
     return {halfWidth: 1.7, halfLength: 4.8, centerOffset: {x: 0, z: -2.4}};
   }
   return {halfWidth: VEHICLE_HALF_WIDTH, halfLength: VEHICLE_HALF_LENGTH, centerOffset: {x: 0, z: 0}};
 }
 
-function getVehicleCollisionCenter(vehicle) {
+function getVehicleCollisionCenter(vehicle, x = vehicle.position.x, z = vehicle.position.z) {
   const {centerOffset} = getVehicleCollisionSize(vehicle);
   const axes = getVehicleAxes(vehicle);
   return {
-    x: vehicle.position.x + centerOffset.x * axes.side.x + centerOffset.z * axes.forward.x,
-    z: vehicle.position.z + centerOffset.x * axes.side.z + centerOffset.z * axes.forward.z
+    x: x + centerOffset.x * axes.side.x + centerOffset.z * axes.forward.x,
+    z: z + centerOffset.x * axes.side.z + centerOffset.z * axes.forward.z
   };
+}
+
+function vehicleOverlapsCircle(vehicle, x, z, radius) {
+  const {halfWidth, halfLength} = getVehicleCollisionSize(vehicle);
+  const center = getVehicleCollisionCenter(vehicle);
+  const axes = getVehicleAxes(vehicle);
+  const dx = x - center.x, dz = z - center.z;
+  const side = dx * axes.side.x + dz * axes.side.z;
+  const forward = dx * axes.forward.x + dz * axes.forward.z;
+  const nearestSide = Math.max(-halfWidth, Math.min(side, halfWidth));
+  const nearestForward = Math.max(-halfLength, Math.min(forward, halfLength));
+  const sideGap = side - nearestSide, forwardGap = forward - nearestForward;
+  return sideGap * sideGap + forwardGap * forwardGap < radius * radius;
 }
 
 function projectVehicle(vehicle, axis) {
@@ -276,7 +298,11 @@ function resolveVehicleCollisions(dt) {
         }
 
         if (impactSpeed > 3.5 && clock.elapsedTime - lastVehicleCrashSound >= VEHICLE_CRASH_SOUND_COOLDOWN) {
-          playCrashSound(Math.min(impactSpeed, 10));
+          playCrashSound(Math.min(impactSpeed, 10), {
+            x: (a.position.x + b.position.x) / 2,
+            y: (a.position.y + b.position.y) / 2,
+            z: (a.position.z + b.position.z) / 2
+          });
           lastVehicleCrashSound = clock.elapsedTime;
         }
       }
@@ -304,7 +330,9 @@ function resolveVehicleCollisions(dt) {
       v.userData.needsBuildingRecovery = false;
       recoverVehicleFromBuilding(v);
     }
+    if (v.userData.hasDriver && v !== car) keepTrafficVehicleOnRoad(v);
   }
 }
 
 // ---------------------------------------------------------------------
+   

@@ -35,6 +35,8 @@ function toggleVehicle() {
       car = nearest;
       carDriftVelocity.set(0, 0, 0);
       mode = 'car';
+      mountPlayerInVehicle(nearest);
+      playVehicleEnterSound();
       document.getElementById('mode-badge').textContent = 'IN AUTO';
       showToast('Sei salito in auto');
     } else {
@@ -48,6 +50,8 @@ function toggleVehicle() {
     setTimeout(() => closeDoors(car), 500);
     carDriftVelocity.set(0, 0, 0);
     mode = 'foot';
+    unmountPlayerFromVehicle(car);
+    playVehicleExitSound();
     player.position.set(car.position.x + 2.5, 0, car.position.z);
     document.getElementById('mode-badge').textContent = 'A PIEDI';
     showToast('Sei sceso dall\'auto');
@@ -363,13 +367,13 @@ function tryHit(origin, dir, weapon) {
   }
   // check colpiti: autisti delle auto civili (per poterle rubare)
   for (const v of worldVehicles) {
-    if (!v.userData.hasDriver) continue;
+    if (!v.userData.hasDriver || v.userData.driverMesh === player) continue;
     const worldPos = new THREE.Vector3();
     v.userData.driverMesh.getWorldPosition(worldPos);
     worldPos.y += 1.2;
     if (hitTest(origin, dir, worldPos, 0.7, maxRange)) {
       spawnDeathAnimation(v.userData.driverMesh);
-      v.remove(v.userData.driverMesh);
+      if (v.userData.driverMesh.parent) v.userData.driverMesh.parent.remove(v.userData.driverMesh);
       v.userData.hasDriver = false;
       v.userData.driverMesh = null;
       addWanted(weapon.pedWanted);

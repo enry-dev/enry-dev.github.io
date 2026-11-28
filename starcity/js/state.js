@@ -186,12 +186,37 @@ const POLICE_STATION_POSITION = new THREE.Vector3(
 function initAudio() { GameAudio.initAudio(); }
 function playGunshot(weaponKey) { GameAudio.playGunshot(weaponKey); }
 function playKillSound() { GameAudio.playKillSound(); }
-function playCrashSound(strength) { GameAudio.playCrashSound(strength); }
+function playCrashSound(strength, position) {
+  const sourcePosition = position || (mode === 'car' ? car.position : player.position);
+  GameAudio.playCrashSound(strength, sourcePosition);
+}
 function playReloadStartSound() { GameAudio.playReloadStartSound(); }
 function playReloadCompleteSound() { GameAudio.playReloadCompleteSound(); }
 function playEmptyAmmoSound() { GameAudio.playEmptyAmmoSound(); }
 function playWeaponSwitchSound() { GameAudio.playWeaponSwitchSound(); }
 function playCoinPickupSound() { GameAudio.playCoinPickupSound(); }
+function playVehicleEnterSound() { GameAudio.playVehicleEnterSound(); }
+function playVehicleExitSound() { GameAudio.playVehicleExitSound(); }
+const vehicleAudioForward = new THREE.Vector3();
+function updateVehicleEngine() {
+  const listenerPosition = camera ? camera.position : mode === 'car' ? car.position : player.position;
+  const listenerForward = camera
+    ? camera.getWorldDirection(vehicleAudioForward)
+    : {x: 0, y: 0, z: -1};
+  GameAudio.updateVehicleEngine({
+    mode,
+    car,
+    carSpeed,
+    accelerating: !!keys['w'],
+    braking: !!keys['s'] || !!keys[' '],
+    trafficVehicles: worldVehicles,
+    listenerPosition,
+    listenerForward
+  });
+}
+function updateDriftSound() {
+  GameAudio.updateDriftSound({mode, car, carSpeed, intensity: currentDriftIntensity});
+}
 function updateSiren(dt) {
   GameAudio.updateSiren(dt, {policeCars, policeHelicopters, mode, car, player, dist2D});
 }

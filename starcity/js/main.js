@@ -19,6 +19,9 @@ let driftSmokeTexture = null;
 let driftSmokeTimer = 0;
 let driftSmokeCar = null;
 let driftSmokeRearWheels = [];
+let currentDriftIntensity = 0;
+let playerJumpVelocity = 0;
+let spaceJumpKeyDown = false;
 let hudUpdateTimer = 0;
 let lastHudWanted = null;
 let animationFrameId = null;
@@ -43,7 +46,7 @@ function disposeObjectResources(object, disposeGeometry = true) {
 
 function getVehicleDisplaySpeedFactor(vehicleType) {
   if (vehicleType === 'supercar') return 280 / 52;
-  if (vehicleType === 'closedTruck' || vehicleType === 'truck') return 80 / 15;
+  if (vehicleType === 'closedTruck' || vehicleType === 'truck' || vehicleType === 'quad') return 80 / 15;
   if (vehicleType === 'police') return 120 / 22;
   return 130 / 24;
 }
@@ -56,6 +59,7 @@ function getDisplayedSpeedKmh(speedValue, vehicleType) {
 function getVehicleDisplayMaxKmh(vehicle) {
   if (!vehicle || !vehicle.userData) return 130;
   if (Number.isFinite(vehicle.userData.commandMaxKmh)) return vehicle.userData.commandMaxKmh;
+  if (vehicle.userData.isBike) return Math.round(130 * (vehicle.userData.topSpeedMult || 1));
   const vehicleType = vehicle.userData.vehicleType || 'standard';
   if (vehicleType === 'supercar') return 280;
   if (vehicleType === 'closedTruck' || vehicle.userData.isTruck) return 80;
@@ -73,6 +77,9 @@ let headlightUpdateTimer = 0;
 const HEADLIGHT_UPDATE_INTERVAL = 0.15; // ricalcola ~6-7 volte al secondo invece di 60
 
 function updateCar(dt) {
+  currentDriftIntensity = 0;
+  playerJumpVelocity = 0;
+  spaceJumpKeyDown = !!keys[' '];
   const defaultAccel = 14, defaultReverseMax = -12, friction = 0.98, baseBrakeForce = 22, turnRate = 1.9;
 
   if (car.userData.isWrecked) {
@@ -84,10 +91,11 @@ function updateCar(dt) {
   const vehicleType = car.userData.vehicleType || 'standard';
   const isTruck = vehicleType === 'closedTruck' || car.userData.isTruck;
   const isSupercar = vehicleType === 'supercar';
+  const bikeTopSpeedMult = car.userData.isBike ? car.userData.topSpeedMult || 1 : 1;
 
   const accelBase = isTruck ? 18 : isSupercar ? 42 : defaultAccel;
   const reverseBase = isTruck ? -12 : isSupercar ? -28 : defaultReverseMax;
-  const maxBaseSpeed = isTruck ? PLAYER_TRUCK_MAX_SPEED : isSupercar ? PLAYER_SUPERCAR_MAX_SPEED : PLAYER_BASE_MAX_SPEED;
+  const maxBaseSpeed = (isTruck ? PLAYER_TRUCK_MAX_SPEED : isSupercar ? PLAYER_SUPERCAR_MAX_SPEED : PLAYER_BASE_MAX_SPEED) * bikeTopSpeedMult;
 
   // più la carrozzeria è ammaccata, più il motore rende poco: accelerazione,
   // velocità massima e retromarcia scendono tutte in base al danno accumulato
@@ -110,6 +118,10 @@ function updateCar(dt) {
   } else if (keys[' ']) {
     carSpeed *= Math.pow(0.9, dt * 60);
   }
+  setVehicleBrakeLights(
+    car,
+    (keys['s'] && !keys['w']) || (!isFlying && keys[' '])
+  );
 
   carSpeed = Math.max(reverseMax, Math.min(maxSpeed, carSpeed));
 
@@ -145,7 +157,7 @@ function updateCar(dt) {
   } else {
     // Gli urti contro i palazzi usano lo stesso danno permanente degli scontri
     // fra veicoli: integrita e velocita massima scendono insieme.
-    if (Math.abs(carSpeed) > 7) playCrashSound(Math.abs(carSpeed));
+    if (Math.abs(carSpeed) > 7) playCrashSound(Math.abs(carSpeed), car.position);
     registerBuildingImpact(car, Math.abs(carSpeed));
     carSpeed *= -0.3;
     carDriftVelocity.multiplyScalar(-0.3);
@@ -161,7 +173,11 @@ function updateCar(dt) {
   // investimento pedoni
   if (Math.abs(carSpeed) > 6 && car.position.y <= 2.5) {
     for (let i = pedestrians.length - 1; i >= 0; i--) {
-      if (dist2D(car.position, pedestrians[i].mesh.position) < 1.45) {
+      const pedestrian = pedestrians[i].mesh.position;
+      const hit = car.userData.isBike
+        ? vehicleOverlapsCircle(car, pedestrian.x, pedestrian.z, 0.45)
+        : dist2D(car.position, pedestrian) < 1.45;
+      if (hit) {
         spawnDeathAnimation(pedestrians[i].mesh);
         scene.remove(pedestrians[i].mesh);
         pedestrians.splice(i, 1);
@@ -235,6 +251,7 @@ function createDriftSmokePool() {
 }
 
 function emitDriftSmoke(dt) {
+  currentDriftIntensity = 0;
   if (carDriftVelocity.lengthSq() < 0.001) {
     driftSmokeTimer = 0;
     return;
@@ -248,6 +265,7 @@ function emitDriftSmoke(dt) {
   const slipAngle = Math.atan2(Math.abs(lateralSpeed), Math.max(1, Math.abs(forwardSpeed)));
   const speedFactor = Math.max(0, Math.min(1, (speed - 7) / 15));
   const intensity = Math.max(0, Math.min(1, (slipAngle - 0.12) / 0.55)) * speedFactor;
+  currentDriftIntensity = intensity;
 
   if (intensity <= 0.02 || car.position.y > 1.5) {
     driftSmokeTimer = 0;
@@ -263,7 +281,7 @@ function emitDriftSmoke(dt) {
       .slice(0, 2);
   }
   const rearWheels = driftSmokeRearWheels;
-  if (rearWheels.length < 2) return;
+  if (rearWheels.length === 0) return;
 
   const interval = 0.09 - intensity * 0.06;
   const activeLimit = graphicsQuality === 'low'
@@ -334,6 +352,15 @@ function updatePlayerFoot(dt) {
   const moveSpeed = keys['shift'] ? 7 : 4;
   player.rotation.y = yaw; // il personaggio guarda sempre dove punta il mirino
 
+  const jumpPressed = keys[' '] && !spaceJumpKeyDown;
+  spaceJumpKeyDown = !!keys[' '];
+  if (jumpPressed && player.position.y <= 0) playerJumpVelocity = 8.5;
+  if (player.position.y > 0 || playerJumpVelocity > 0) {
+    player.position.y = Math.max(0, player.position.y + playerJumpVelocity * dt);
+    playerJumpVelocity -= 23 * dt;
+    if (player.position.y === 0) playerJumpVelocity = 0;
+  }
+
   playerForwardScratch.set(Math.sin(yaw), 0, Math.cos(yaw));
   playerRightScratch.set(Math.sin(yaw + Math.PI / 2), 0, Math.cos(yaw + Math.PI / 2));
 
@@ -368,19 +395,56 @@ function updateCoins(dt) {
 
 function updatePedestrians(dt) {
   pedestrians.forEach(p => {
+    if (p.sidewalkTarget) {
+      const dx = p.sidewalkTarget.x - p.mesh.position.x;
+      const dz = p.sidewalkTarget.z - p.mesh.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= p.speed * dt) {
+        p.mesh.position.set(p.sidewalkTarget.x, 0, p.sidewalkTarget.z);
+        p.sidewalkRoute = p.sidewalkTarget.sidewalkRoute;
+        p.sidewalkTarget = null;
+        p.timer = 0;
+      } else {
+        p.dir = Math.atan2(dx, dz);
+        const mv = slideMove(
+          p.mesh.position.x,
+          p.mesh.position.z,
+          Math.sin(p.dir) * p.speed * dt,
+          Math.cos(p.dir) * p.speed * dt,
+          0.8
+        );
+        if (!mv.blocked) p.mesh.position.set(mv.x, 0, mv.z);
+        p.mesh.rotation.y = p.dir;
+        animateHumanoid(p.mesh, p.speed, dt);
+        return;
+      }
+    }
+
+    if (!p.sidewalkRoute) {
+      p.sidewalkTarget = findNearestSidewalkPoint(p.mesh.position.x, p.mesh.position.z);
+      return;
+    }
+
     p.timer -= dt;
     if (p.timer <= 0) {
-      p.dir = Math.random() * Math.PI * 2;
+      const sidewalkDirection = p.sidewalkRoute.axis === 'vertical' ? 0 : Math.PI / 2;
+      p.dir = sidewalkDirection + (Math.random() < 0.5 ? 0 : Math.PI);
       p.timer = 2 + Math.random() * 4;
     }
     const mv = slideMove(p.mesh.position.x, p.mesh.position.z, Math.sin(p.dir) * p.speed * dt, Math.cos(p.dir) * p.speed * dt, 0.8);
-    if (mv.blocked) {
-      const sidewalk = randomSidewalkPoint();
-      p.dir = sidewalk.dir + (Math.random() < 0.5 ? 0 : Math.PI);
+    const vertical = p.sidewalkRoute.axis === 'vertical';
+    const along = vertical ? mv.z : mv.x;
+    const alongMin = -CITY_HALF + ROAD_WIDTH / 2 + 0.8;
+    const alongMax = CITY_HALF - ROAD_WIDTH / 2 - 0.8;
+    if (mv.blocked || along < alongMin || along > alongMax) {
+      p.dir += Math.PI;
       p.timer = 1.2;
-    }
-    if (Math.abs(mv.x) < CITY_HALF + 15 && Math.abs(mv.z) < CITY_HALF + 15) {
-      p.mesh.position.x = mv.x; p.mesh.position.z = mv.z;
+    } else {
+      const across = p.sidewalkRoute.roadCenter + p.sidewalkRoute.side * p.sidewalkRoute.offset;
+      if (vertical) mv.x = across;
+      else mv.z = across;
+      p.mesh.position.x = mv.x;
+      p.mesh.position.z = mv.z;
       p.mesh.rotation.y = p.dir;
     }
     animateHumanoid(p.mesh, p.speed, dt);
@@ -808,6 +872,7 @@ function doArrest() {
   policeCars = [];
   car.position.copy(CAR_SPAWN); car.rotation.y = 0; carSpeed = 0; carDriftVelocity.set(0, 0, 0);
   player.position.copy(PLAYER_HOME); yaw = Math.PI; pitch = 0.08;
+  playerJumpVelocity = 0; spaceJumpKeyDown = !!keys[' '];
   mode = 'foot'; updatePlayerVisibility();
   document.getElementById('mode-badge').textContent = 'A PIEDI';
 
@@ -835,7 +900,10 @@ function animate() {
   updateDayNight(dt);
 
   if (mode === 'car') updateCar(dt);
-  else updatePlayerFoot(dt);
+  else {
+    currentDriftIntensity = 0;
+    updatePlayerFoot(dt);
+  }
 
   updateDriftSmoke(dt);
   updateAutoFire(dt);
@@ -853,6 +921,8 @@ function animate() {
   updateDynamites(dt);
   updateExplosionEffects(dt);
   updateWantedDecay();
+  updateVehicleEngine();
+  updateDriftSound();
   updateSiren(dt);
   updateCamera(dt);
   updateDebugPanel();

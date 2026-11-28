@@ -1,10 +1,12 @@
 // =====================================================================
-// VEICOLI v2
+// VEICOLI v3  (auto, camion, MOTO)
 // ---------------------------------------------------------------------
 // Novita':
 //  - 4 tipi di auto (sedan, hatch, suv, supercar) + camion, con abitacolo
 //    sagomato (parabrezza/lunotto inclinati), vetri semitrasparenti,
 //    cerchi con razze, fari, fanali, targhe, specchietti, parafanghi
+//  - 4 tipi di moto: scooter, naked, cruiser e SUPERMOTO (la piu'
+//    veloce), con inclinazione in curva, pilota visibile, relitto a terra
 //  - materiali e geometrie condivisi (molto meno carico su CPU/GPU)
 //  - ruote che girano nel verso giusto + sterzo sulle ruote anteriori
 //  - rollio/beccheggio della carrozzeria (updateVehicleDynamics)
@@ -42,6 +44,19 @@ function vb(parent, mat, w, h, d, x, y, z, shadow = true) {
   const m = new THREE.Mesh(vBox(w, h, d), mat);
   m.position.set(x, y, z);
   m.castShadow = shadow;
+  parent.add(m);
+  return m;
+}
+
+// "tubo" (box sottile) tra due punti, nel sistema locale del parent
+const _vecZ = new THREE.Vector3(0, 0, 1);
+const _vecTmp = new THREE.Vector3();
+function vTube(parent, mat, ax, ay, az, bx, by, bz, t) {
+  _vecTmp.set(bx - ax, by - ay, bz - az);
+  const len = Math.round(_vecTmp.length() * 1000) / 1000;
+  const m = new THREE.Mesh(vBox(t, t, len), mat);
+  m.position.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+  m.quaternion.setFromUnitVectors(_vecZ, _vecTmp.normalize());
   parent.add(m);
   return m;
 }
@@ -165,6 +180,8 @@ function addVehicleWheels(group, positions, radius, width) {
 
 // Da chiamare ogni frame per qualunque veicolo in movimento (anche quello del giocatore):
 //   updateVehicleDynamics(car, dt, carSpeed, steerInput -1..1 (+ = sinistra), accel)
+// Per le moto: u.leanScale (negativo) = inclinazione in curva, u.rollScale = beccheggio.
+// Se il segno dello sterzo del giocatore ti risulta invertito, cambia il segno a leanScale.
 function updateVehicleDynamics(vehicle, dt, speed, steer = 0, accel = 0) {
   const u = vehicle.userData;
   if (u.isWrecked || !u.wheels) return;
@@ -178,8 +195,9 @@ function updateVehicleDynamics(vehicle, dt, speed, steer = 0, accel = 0) {
   const ch = u.chassis;
   if (ch) {
     const rs = u.rollScale === undefined ? 1 : u.rollScale;
+    const ls = u.leanScale === undefined ? rs : u.leanScale;
     const sp = Math.min(1, Math.abs(speed) / 25);
-    const tRoll = s * sp * 0.05 * rs;
+    const tRoll = s * sp * 0.05 * ls;
     const tPitch = -Math.max(-1, Math.min(1, accel / 25)) * 0.04 * rs;
     const k = Math.min(1, dt * 6);
     u.roll = (u.roll || 0) + (tRoll - (u.roll || 0)) * k;
@@ -342,6 +360,8 @@ function buildVehicle(colorHex, type = 'sedan') {
 
   const pr = spec.cabin;
   const top = Math.max(pr[2][1], pr[3][1]);
+  u.cabinFloorY = lowY;
+  u.cabinRoofY = base + top;
   const roofLen = pr[2][0] - pr[3][0];
   vb(chassis, bodyMat, cw + 0.02, 0.07, roofLen + 0.04, 0, base + top, (pr[2][0] + pr[3][0]) / 2);
   const pillarZ = (pr[2][0] + pr[3][0]) / 2 - 0.1;
@@ -425,6 +445,867 @@ function buildSupercar(colorHex) {
   group.userData.playerDrivable = true;
   group.userData.collisionRadius = 2.25;
   return group;
+}
+
+// ---------------------------------------------------------------------
+// MOTO
+// ---------------------------------------------------------------------
+// Tipi: scooter | cruiser | supermoto (la piu' veloce)
+// R raggio ruote, W/Wr larghezza gomma ant./post., wb = |z| degli assi ruota
+// rake inclinazione forcella (rad), forkLen lunghezza forcella
+// barUp/barBack: posizione manubrio rispetto alla piastra forcella
+// seatY/seatZ/seatL: sella; tank, tail, peg, exhaust: componenti
+// driveSpeed [min,max] per il traffico; accel/brake: m/s^2; lean: inclinazione in curva
+// SEDUTA: seat.z = posizione del bacino sulla sella, seat.s = scala del pilota,
+//         peg = appoggio dei piedi (x = distanza dal centro), riderLean = busto
+const BIKE_SCALE = 1.3;
+const BIKE_TYPES = {
+  scooter: {
+    R: 0.27, W: 0.13, Wr: 0.16, wb: 0.62, rake: 0.2, forkLen: 0.6,
+    barUp: 0.2, barBack: -0.22, barW: 0.62, head: 'cowl',
+    seatY: 0.76, seatZ: -0.3, seatL: 0.66,
+    peg: {x: 0.11, y: 0.42, z: 0.1},
+    exhaust: [{x: 0.17, y: 0.3, z: -0.5, len: 0.5}],
+    seat: {x: 0, y: -0.1, z: -0.2, s: 0.9},
+    collisionHalfWidth: 0.45, collisionHalfLength: 1.05,
+    collisionRadius: 1.0, bodyRadius: 0.8, riderLean: 0.06,
+    driveSpeed: [21.8, 26.4], accel: 9, brake: 24, lean: 4.5, turnRate: 3.0, beamPower: 16
+  },
+  naked: {
+    R: 0.32, W: 0.14, Wr: 0.2, wb: 0.78, rake: 0.28, forkLen: 0.84,
+    barUp: 0.18, barBack: -0.08, barW: 0.78, head: 'round', headS: 1,
+    seatY: 0.84, seatZ: -0.24, seatL: 0.68,
+    tank: {y: 0.92, z: 0.22, w: 0.32, h: 0.22, l: 0.52},
+    tail: {y: 0.92, z: -0.75},
+    peg: {x: 0.26, y: 0.48, z: -0.1},
+    exhaust: [{x: 0.2, y: 0.42, z: -0.4, len: 0.72}],
+    seat: {x: 0, y: -0.04, z: -0.24, s: 0.92},
+    collisionHalfWidth: 0.52, collisionHalfLength: 1.2,
+    collisionRadius: 1.1, bodyRadius: 0.88, riderLean: 0.08,
+    driveSpeed: [22, 30], accel: 16, brake: 32, lean: 6, turnRate: 3, beamPower: 22
+  },
+  cruiser: {
+    R: 0.33, W: 0.15, Wr: 0.27, wb: 0.98, rake: 0.62, forkLen: 0.95,
+    barUp: 0.14, barBack: -0.2, barW: 0.86, head: 'round', headS: 1.3, fenderW: 0.2,
+    seatY: 0.68, seatZ: -0.3, seatL: 0.78,
+    tank: {y: 0.9, z: 0.28, w: 0.38, h: 0.28, l: 0.55},
+    tail: {y: 0.74, z: -1.3},
+    peg: {x: 0.28, y: 0.4, z: 0.08},
+    exhaust: [{x: 0.22, y: 0.34, z: -0.45, len: 1.2}, {x: -0.22, y: 0.4, z: -0.45, len: 1.2}],
+    seat: {x: 0, y: -0.27, z: -0.3, s: 0.95},
+    collisionHalfWidth: 0.56, collisionHalfLength: 1.6, collisionCenterZ: -0.12,
+    collisionRadius: 1.25, bodyRadius: 1.0, riderLean: 0,
+    driveSpeed: [17, 23], accel: 12, brake: 28, lean: 4.5, turnRate: 2.6, beamPower: 24
+  },
+  supermoto: {
+    R: 0.32, W: 0.14, Wr: 0.2, wb: 0.72, rake: 0.38, forkLen: 0.95,
+    barUp: 0.1, barBack: -0.06, barW: 0.8, head: 'mask',
+    fenderUp: 0.3, goldForks: true, handGuards: true,
+    seatY: 0.92, seatZ: -0.32, seatL: 0.72,
+    tank: {y: 1.06, z: 0.28, w: 0.28, h: 0.18, l: 0.5},
+    tail: {y: 0.98, z: -0.72},
+    peg: {x: 0.26, y: 0.62, z: -0.08},
+    exhaust: [{x: 0.2, y: 0.78, z: -0.35, len: 0.55}],
+    seat: {x: 0, y: -0.05, z: -0.32, s: 0.95},
+    collisionHalfWidth: 0.55, collisionHalfLength: 1.15,
+    collisionRadius: 1.1, bodyRadius: 0.9, riderLean: 0.18,
+    // la piu' veloce di tutte (supercar nel traffico: 35-47)
+    driveSpeed: [46, 58], accel: 30, brake: 40, lean: 8.5, turnRate: 3.6, beamPower: 24
+  }
+};
+
+// Le ruote vanno nel chassis (cosi' si inclinano con la moto).
+function addBikeWheels(group, spec) {
+  const A = getVehicleAssets();
+  const u = group.userData;
+  u.wheels = [];
+  u.wheelPivots = [];
+  u.frontWheelPivots = [];
+  u.wheelRadius = spec.R;
+  [[spec.wb, spec.W], [-spec.wb, spec.Wr]].forEach(([z, w]) => {
+    const wh = createVehicleWheel(A, spec.R, w, 1);
+    wh.pivot.position.set(0, spec.R, z);
+    u.chassis.add(wh.pivot);
+    u.wheels.push(wh.spin);
+    u.wheelPivots.push(wh.pivot);
+    if (z > 0) u.frontWheelPivots.push(wh.pivot);
+  });
+  return u.frontWheelPivots[0];
+}
+
+// Forcella, manubrio, faro: tutto figlio del pivot sterzante.
+// Ritorna le coordinate (in spazio chassis) di cannotto e manopole.
+function addBikeFork(pivot, spec, m, u) {
+  const A = m.A;
+  const {R, rake, forkLen: L, wb} = spec;
+  const c = Math.cos(rake), s = Math.sin(rake);
+  const topY = L * c, topZ = -L * s;
+
+  [-1, 1].forEach(sd => {
+    const leg = new THREE.Mesh(vBox(0.05, L, 0.05), m.forkMat);
+    leg.position.set(sd * 0.11, topY / 2, topZ / 2);
+    leg.rotation.x = -rake;                      // la cima va indietro
+    pivot.add(leg);
+  });
+  vb(pivot, A.darkSteel, 0.3, 0.05, 0.1, 0, topY, topZ, false);                       // piastra
+  vb(pivot, m.accentMat, spec.fenderW || 0.12, 0.035, spec.R * 1.5, 0, R + (spec.fenderUp || 0.06), 0.04, false); // parafango
+
+  // manubrio
+  const by = topY + spec.barUp, bz = topZ + spec.barBack, bw = spec.barW;
+  if (spec.barUp > 0.06) {
+    [-1, 1].forEach(sd => vTube(pivot, A.black, sd * 0.1, topY, topZ, sd * 0.1, by, bz, 0.035));
+  }
+  vb(pivot, A.black, bw, 0.035, 0.035, 0, by, bz, false);
+  [-1, 1].forEach(sd => {
+    vb(pivot, A.rubber, 0.12, 0.05, 0.05, sd * (bw / 2 - 0.04), by, bz, false);       // manopole
+    if (spec.mirrors !== false) {
+      vTube(pivot, A.black, sd * (bw / 2 - 0.08), by, bz, sd * (bw / 2 - 0.12), by + 0.16, bz - 0.04, 0.02);
+      vb(pivot, A.black, 0.12, 0.08, 0.02, sd * (bw / 2 - 0.14), by + 0.2, bz - 0.05, false);
+    }
+    if (spec.handGuards) vb(pivot, m.accentMat, 0.03, 0.12, 0.16, sd * (bw / 2 + 0.01), by + 0.05, bz + 0.06, false);
+  });
+
+  // faro
+  if (spec.head === 'round') {
+    const hs = spec.headS || 1;
+    const shell = new THREE.Mesh(A.sphere, A.chrome);
+    shell.scale.set(0.16 * hs, 0.16 * hs, 0.12 * hs);
+    shell.position.set(0, topY - 0.03, topZ + 0.14);
+    const bulb = new THREE.Mesh(A.sphere, m.hlMat);
+    bulb.scale.set(0.12 * hs, 0.12 * hs, 0.06 * hs);
+    bulb.position.set(0, topY - 0.03, topZ + 0.14 + 0.09 * hs);
+    pivot.add(shell, bulb);
+    u.headlightBulbs.push(bulb);
+  } else if (spec.head === 'cowl') {
+    vb(pivot, m.bodyMat, 0.5, 0.3, 0.25, 0, topY + 0.05, topZ + 0.12);
+    u.headlightBulbs.push(vb(pivot, m.hlMat, 0.2, 0.13, 0.04, 0, topY + 0.04, topZ + 0.26, false));
+  } else if (spec.head === 'mask') {
+    vb(pivot, m.bodyMat, 0.36, 0.3, 0.06, 0, topY + 0.02, topZ + 0.12);
+    u.headlightBulbs.push(vb(pivot, m.hlMat, 0.22, 0.12, 0.04, 0, topY + 0.04, topZ + 0.16, false));
+  }
+
+  return {gripY: R + by, gripZ: wb + bz, headY: R + topY, headZ: wb + topZ};
+}
+
+function buildMotorcycle(colorHex, type = 'scooter') {
+  if (!BIKE_TYPES[type]) type = 'scooter';
+  const spec = BIKE_TYPES[type];
+  const A = getVehicleAssets();
+  const {R, wb} = spec;
+  const group = new THREE.Group();
+  group.scale.setScalar(BIKE_SCALE);
+  const chassis = new THREE.Group();
+  group.add(chassis);
+  const u = group.userData;
+  u.chassis = chassis;
+  u.ownedMaterials = [];
+  u.bodyMats = [];
+
+  const bodyMat = new THREE.MeshStandardMaterial({color: colorHex, metalness: 0.6, roughness: 0.28});
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(colorHex).multiplyScalar(0.3), metalness: 0.5, roughness: 0.4
+  });
+  registerBodyMat(group, bodyMat);
+  registerBodyMat(group, accentMat);
+  const hlMat = new THREE.MeshBasicMaterial({color: 0xaab0b6});
+  const brakeMat = new THREE.MeshBasicMaterial({color: 0x6e0f0f});
+  u.ownedMaterials.push(hlMat, brakeMat);
+  u.brakeMat = brakeMat;
+  u.headlightBulbs = [];
+
+  let forkMat = A.chrome;
+  if (spec.goldForks) {
+    forkMat = new THREE.MeshStandardMaterial({color: 0xd9a81e, metalness: 0.9, roughness: 0.25});
+    u.ownedMaterials.push(forkMat);
+  }
+
+  // --- ruote + forcella ---
+  const frontPivot = addBikeWheels(group, spec);
+  const rig = addBikeFork(frontPivot, spec, {A, bodyMat, accentMat, hlMat, forkMat}, u);
+
+  // --- forcellone posteriore ---
+  [-1, 1].forEach(sd =>
+    vb(chassis, A.darkSteel, 0.07, 0.08, wb - 0.1, sd * (spec.Wr / 2 + 0.07), R + 0.02, -(wb + 0.1) / 2, false));
+
+  // --- scarichi ---
+  spec.exhaust.forEach(e => {
+    const ex = new THREE.Mesh(A.cyl, A.chrome);
+    ex.scale.set(0.055, e.len, 0.055);
+    ex.rotation.x = Math.PI / 2;
+    ex.position.set(e.x, e.y, e.z);
+    chassis.add(ex);
+  });
+
+  const sy = spec.seatY, sz = spec.seatZ;
+
+  if (type !== 'scooter') {
+    // --- telaio ---
+    vTube(chassis, A.darkSteel, 0, rig.headY, rig.headZ, 0, R + 0.2, 0.25, 0.07);
+    vTube(chassis, A.darkSteel, 0, rig.headY - 0.05, rig.headZ - 0.02, 0, sy - 0.08, sz + 0.3, 0.06);
+    vTube(chassis, A.darkSteel, 0, R + 0.2, 0.25, 0, R + 0.1, -0.35, 0.07);
+    vTube(chassis, A.darkSteel, 0, sy - 0.08, sz + 0.3, 0, sy - 0.06, sz - 0.3, 0.05);
+    vTube(chassis, A.darkSteel, 0, R + 0.1, -0.35, 0, sy - 0.08, sz - 0.1, 0.05);
+
+    // --- motore, serbatoio, sella ---
+    vb(chassis, A.darkSteel, 0.36, 0.38, 0.5, 0, R + 0.2, 0);
+    vb(chassis, A.trim, 0.3, 0.2, 0.3, 0, R + 0.48, 0.22);
+    const tk = spec.tank;
+    vb(chassis, bodyMat, tk.w, tk.h, tk.l, 0, tk.y, tk.z);
+    vb(chassis, A.interior, 0.3, 0.1, spec.seatL, 0, sy, sz);
+
+    // --- parafango posteriore, codino, targa, fanalino ---
+    const t = spec.tail;
+    vb(chassis, accentMat, spec.Wr + (spec.fenderW ? 0.12 : 0.06), 0.03, spec.fenderW ? 0.9 : 0.6, 0, R * 2 + 0.06, -wb - 0.05, false);
+    vb(chassis, bodyMat, 0.22, 0.1, 0.5, 0, t.y, t.z);
+    vb(chassis, brakeMat, 0.2, 0.06, 0.04, 0, t.y, t.z - 0.26, false);
+    vb(chassis, A.plate, 0.26, 0.15, 0.02, 0, t.y - 0.14, t.z - 0.27, false);
+
+    // --- pedane ---
+    const p = spec.peg;
+    [-1, 1].forEach(sd => {
+      vb(chassis, A.chrome, 0.1, 0.03, 0.14, sd * p.x, p.y, p.z, false);
+      vTube(chassis, A.darkSteel, sd * 0.08, p.y - 0.06, p.z, sd * p.x, p.y - 0.01, p.z, 0.035); // staffa
+    });
+  }
+
+  // --- dettagli per tipo ---
+  if (type === 'scooter') {
+    vb(chassis, accentMat, 0.38, 0.06, 0.48, 0, spec.peg.y - 0.03, 0.08);       // pedana
+    vb(chassis, A.darkSteel, 0.22, 0.14, 0.4, 0, spec.peg.y - 0.12, 0.04);      // sottopedana
+    const shield = vb(chassis, bodyMat, 0.44, 0.5, 0.08, 0, 0.6, 0.38);         // scudo
+    shield.rotation.x = -0.25;
+    vb(chassis, bodyMat, 0.4, 0.14, 0.55, 0, 0.65, -0.5);                       // gobba posteriore
+    [-1, 1].forEach(sd => vb(chassis, bodyMat, 0.07, 0.3, 0.6, sd * 0.19, 0.46, -0.48));
+    vb(chassis, A.darkSteel, 0.12, 0.28, 0.5, -0.17, 0.3, -0.4);                // gruppo CVT
+    vb(chassis, A.interior, 0.38, 0.1, spec.seatL, 0, spec.seatY, spec.seatZ);  // sella
+    vb(chassis, accentMat, 0.38, 0.28, 0.4, 0, 0.98, -0.82);                    // bauletto
+    vb(chassis, brakeMat, 0.22, 0.07, 0.04, 0, 0.64, -0.82, false);
+    vb(chassis, A.plate, 0.26, 0.15, 0.02, 0, 0.5, -0.84, false);
+  }
+
+  if (type === 'cruiser') {
+    vb(chassis, A.chrome, 0.3, 0.14, 0.28, 0, R + 0.5, 0.28);                   // teste motore
+    [-1, 1].forEach(sd => vb(chassis, A.chrome, 0.12, 0.26, 0.14, sd * 0.1, R + 0.4, 0.14));
+    vTube(chassis, A.chrome, 0, 0.8, -0.7, 0, 1.28, -0.78, 0.03);               // sissy bar
+    vb(chassis, A.interior, 0.26, 0.1, 0.1, 0, 1.28, -0.8, false);
+    [-1, 1].forEach(sd => vb(chassis, accentMat, 0.12, 0.03, 0.34,
+      sd * spec.peg.x, spec.peg.y - 0.025, spec.peg.z, false));                 // pedane
+  }
+
+  if (type === 'naked') {
+    [-1, 1].forEach(sd => {
+      vb(chassis, accentMat, 0.12, 0.34, 0.36, sd * 0.2, R + 0.54, 0.18);
+      vb(chassis, bodyMat, 0.08, 0.22, 0.28, sd * 0.2, R + 0.55, -0.3);
+    });
+  }
+
+  if (type === 'supermoto') {
+    [-1, 1].forEach(sd => {
+      vb(chassis, bodyMat, 0.1, 0.3, 0.42, sd * 0.17, 1.0, 0.36);               // convogliatori
+      vb(chassis, A.plate, 0.02, 0.2, 0.24, sd * 0.15, 0.98, -0.5, false);      // portanumero
+    });
+    vTube(chassis, forkMat, 0, R + 0.6, -0.3, 0, R + 0.12, -0.55, 0.06);        // mono posteriore
+  }
+
+  // --- fari dinamici ---
+  u.beamPower = spec.beamPower;
+  addVehicleBeam(group, [0, rig.headY - 0.03, rig.headZ + 0.3], 0, [0, 0.4, 18]);
+
+  // --- dati di gioco ---
+  u.isBike = true;
+  u.isSupermoto = type === 'supermoto';
+  u.bikeSpec = spec;
+  u.bikeRig = {
+    gripX: spec.barW / 2 - 0.05, gripY: rig.gripY, gripZ: rig.gripZ,
+    pegX: spec.peg.x, pegY: spec.peg.y, pegZ: spec.peg.z
+  };
+  u.vehicleType = type;
+  u.collisionRadius = spec.collisionRadius * BIKE_SCALE;
+  u.bodyRadius = spec.bodyRadius * BIKE_SCALE;
+  u.seat = spec.seat;
+  u.engineAnchor = [0, R + 0.5, 0.3];
+  u.hasDriver = false;
+  u.driverMesh = null;
+  u.vx = 0;
+  u.vz = 0;
+  u.health = 100;
+  u.speedMult = 1;
+  u.collisionCooldown = 0;
+  u.isWrecked = false;
+  u.breakEffects = null;
+  u.currentSpeed = 0;
+  u.driveSpeedRange = spec.driveSpeed;
+  u.accelRate = spec.accel;
+  u.brakeRate = spec.brake;
+  u.turnRate = spec.turnRate;
+  u.rollScale = 2;              // beccheggio (impennata/affondo) piu' marcato
+  u.leanScale = -spec.lean;     // inclinazione in curva (negativa = verso l'interno)
+  // moltiplicatore per la velocita' massima quando la guida il giocatore
+  u.topSpeedMult = type === 'supermoto' ? 1.9 : 1;
+  if (type === 'cruiser') u.commandMaxKmh = 130;
+  if (type === 'naked') u.commandMaxKmh = 130;
+
+  scene.add(group);
+  return group;
+}
+
+// Supermoto guidabile dal giocatore
+function buildSupermoto(colorHex = 0xff6a00) {
+  const g = buildMotorcycle(colorHex, 'supermoto');
+  g.userData.playerDrivable = true;
+  return g;
+}
+
+function buildQuad(colorHex = 0x2e7d32) {
+  const A = getVehicleAssets();
+  const group = new THREE.Group();
+  const chassis = new THREE.Group();
+  group.add(chassis);
+  const u = group.userData;
+  u.chassis = chassis;
+  u.ownedMaterials = [];
+  u.bodyMats = [];
+
+  const bodyMat = new THREE.MeshStandardMaterial({color: colorHex, metalness: 0.55, roughness: 0.28});
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(colorHex).multiplyScalar(0.38), metalness: 0.42, roughness: 0.42
+  });
+  const springMat = new THREE.MeshStandardMaterial({color: 0xe0b21c, metalness: 0.5, roughness: 0.35});
+  const headlightMat = new THREE.MeshBasicMaterial({color: 0xaab0b6});
+  const brakeMat = new THREE.MeshBasicMaterial({color: 0x6e0f0f});
+  const screenMat = new THREE.MeshBasicMaterial({color: 0x39e6a0});
+  registerBodyMat(group, bodyMat);
+  registerBodyMat(group, accentMat);
+  registerBodyMat(group, springMat);
+  u.ownedMaterials.push(headlightMat, brakeMat, screenMat);
+  u.brakeMat = brakeMat;
+  u.headlightBulbs = [];
+
+  const wheelRadius = 0.37;
+  const wheelWidth = 0.32;
+  const wheelX = 0.77;
+  const frontZ = 0.91;
+  const rearZ = -0.91;
+  const spec = {
+    seatY: 1.04,
+    seat: {x: 0, y: 0.6, z: -0.28, s: 0.92},
+    peg: {x: 0.4, y: 0.58, z: 0.02},
+    riderLean: 0.26,
+    collisionHalfWidth: 1.08,
+    collisionHalfLength: 1.42,
+    collisionRadius: 1.8,
+    bodyRadius: 1.25,
+    driveSpeed: [12, 16]
+  };
+  const grip = {x: 0.38, y: 1.45, z: 0.42};
+
+  // ---- helper locali ---------------------------------------------------
+  const box = (mat, w, h, d, x, y, z) => vb(chassis, mat, w, h, d, x, y, z, false);
+  const solid = (mat, w, h, d, x, y, z) => vb(chassis, mat, w, h, d, x, y, z, true);
+  const tube = (mat, a, b, t) => vTube(chassis, mat, a[0], a[1], a[2], b[0], b[1], b[2], t);
+  // cilindro lungo l'asse 'x', 'y' o 'z'
+  const cyl = (parent, mat, radius, length, x, y, z, axis = 'y') => {
+    const m = new THREE.Mesh(A.cyl, mat);
+    m.scale.set(radius, length, radius);
+    if (axis === 'x') m.rotation.z = Math.PI / 2;
+    if (axis === 'z') m.rotation.x = Math.PI / 2;
+    m.position.set(x, y, z);
+    parent.add(m);
+    return m;
+  };
+  // carena sagomata: profilo laterale [z, y] estruso in larghezza.
+  // Le geometrie sono condivise tra tutti i quad (nessuno spreco di memoria).
+  const cache = buildQuad.geometries || (buildQuad.geometries = {});
+  const shell = (name, mat, profile, width, x = 0, y = 0, z = 0) => {
+    const geometry = cache[name] || (cache[name] = makeCabinGeometry(profile, width));
+    const m = new THREE.Mesh(geometry, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    chassis.add(m);
+    return m;
+  };
+
+  // ---- ruote tassellate -------------------------------------------------
+  const positions = [
+    [-wheelX, frontZ], [wheelX, frontZ],
+    [-wheelX, rearZ], [wheelX, rearZ]
+  ];
+  addVehicleWheels(group, positions, wheelRadius, wheelWidth);
+  u.wheels.forEach((spin, i) => {
+    const side = Math.sign(positions[i][0]);
+    for (let k = 0; k < 12; k++) {
+      const angle = k * Math.PI / 6;
+      [-1, 1].forEach(half => {
+        const a = angle + (half > 0 ? Math.PI / 14 : 0);
+        const r = wheelRadius - 0.012;
+        const knob = new THREE.Mesh(vBox(wheelWidth * 0.52, 0.045, 0.085), A.rubber);
+        knob.position.set(half * wheelWidth * 0.26, Math.cos(a) * r, Math.sin(a) * r);
+        knob.rotation.set(a, half * 0.3, 0);
+        spin.add(knob);
+      });
+    }
+    // mozzo colorato con dado centrale
+    cyl(spin, bodyMat, wheelRadius * 0.27, 0.04, side * (wheelWidth / 2 + 0.035), 0, 0, 'x');
+    cyl(spin, A.chrome, wheelRadius * 0.1, 0.05, side * (wheelWidth / 2 + 0.065), 0, 0, 'x');
+  });
+
+  // ---- telaio, sospensioni e parafanghi ---------------------------------
+  [-1, 1].forEach(side => {
+    tube(A.darkSteel, [side * 0.26, 0.4, 0.95], [side * 0.26, 0.4, -0.95], 0.07);
+    tube(A.darkSteel, [side * 0.26, 0.4, 0.95], [side * 0.22, 0.82, 0.68], 0.06);
+    tube(A.darkSteel, [side * 0.26, 0.4, -0.95], [side * 0.22, 0.86, -0.7], 0.06);
+    tube(A.darkSteel, [side * 0.22, 0.82, 0.68], [side * 0.2, 0.96, -0.7], 0.055);
+
+    [frontZ, rearZ].forEach(z => {
+      const front = z > 0;
+      // bracci a "A"
+      tube(A.trim, [side * 0.24, 0.36, z + 0.2], [side * 0.62, 0.35, z], 0.05);
+      tube(A.trim, [side * 0.24, 0.36, z - 0.2], [side * 0.62, 0.35, z], 0.05);
+      // ammortizzatore con molla
+      const lo = [side * 0.55, 0.39, z];
+      const hi = [side * 0.28, 0.78, z + (front ? -0.1 : 0.1)];
+      tube(A.chrome, lo, hi, 0.045);
+      for (let k = 1; k <= 5; k++) {
+        const t = 0.18 + k * 0.12;
+        const ring = box(springMat, 0.12, 0.028, 0.12,
+          lo[0] + (hi[0] - lo[0]) * t, lo[1] + (hi[1] - lo[1]) * t, lo[2] + (hi[2] - lo[2]) * t);
+        ring.rotation.z = side * 0.6;
+      }
+      // parafango arcuato, con striscia e paraspruzzi
+      shell('fender', bodyMat, [
+        [-0.47, 0.64], [-0.3, 0.83], [0.28, 0.83], [0.49, 0.69],
+        [0.47, 0.645], [0.26, 0.775], [-0.27, 0.775], [-0.43, 0.61]
+      ], 0.46, side * wheelX, 0, z);
+      box(A.plate, 0.07, 0.014, 0.52, side * (wheelX + 0.06), 0.838, z - 0.01);
+      box(accentMat, 0.05, 0.04, 0.56, side * (wheelX + 0.22), 0.815, z - 0.01);
+      tube(A.black, [side * 0.28, 0.76, z], [side * 0.56, 0.79, z], 0.07);
+      box(A.black, 0.4, 0.2, 0.03, side * wheelX, 0.55, z - 0.46);
+      // frecce (davanti) e catarifrangenti (dietro)
+      box(front ? A.amber : brakeMat, 0.11, 0.05, 0.03,
+        side * (wheelX + 0.14), 0.675, z + (front ? 0.49 : -0.47));
+    });
+
+    // pedane in gomma con griglia antiscivolo e paratacco laterale
+    const deckY = spec.peg.y - 0.005;
+    solid(A.black, 0.32, 0.04, 0.56, side * 0.42, deckY, 0.02);
+    for (let k = -3; k <= 3; k++) {
+      box(A.trim, 0.27, 0.012, 0.024, side * 0.42, deckY + 0.024, 0.02 + k * 0.07);
+    }
+    tube(A.chrome, [side * 0.6, deckY, 0.34], [side * 0.6, deckY, -0.3], 0.05);
+    tube(A.chrome, [side * 0.6, deckY, 0.34], [side * 0.3, 0.42, 0.46], 0.045);
+    tube(A.chrome, [side * 0.6, deckY, -0.3], [side * 0.3, 0.42, -0.44], 0.045);
+    // fianchetti con presa d'aria
+    shell('sidePanel', accentMat, [
+      [-0.62, 0.74], [0.2, 0.66], [0.62, 0.78], [0.55, 0.96], [-0.62, 0.99]
+    ], 0.06, side * 0.25);
+    [0, 1, 2].forEach(k => {
+      box(A.black, 0.015, 0.025, 0.2, side * 0.287, 0.76 + k * 0.055, 0.28);
+    });
+    box(A.plate, 0.012, 0.07, 0.34, side * 0.286, 0.88, -0.32);
+  });
+  tube(A.darkSteel, [-0.26, 0.4, 0.95], [0.26, 0.4, 0.95], 0.07);
+  tube(A.darkSteel, [-0.26, 0.4, -0.95], [0.26, 0.4, -0.95], 0.07);
+  cyl(chassis, A.darkSteel, 0.05, 1.2, 0, wheelRadius, rearZ, 'x');      // assale
+  box(A.trim, 0.5, 0.04, 1.2, 0, 0.35, 0.05);                            // paracoppa
+
+  // ---- motore e scarico -------------------------------------------------
+  solid(A.darkSteel, 0.4, 0.26, 0.46, 0, 0.52, 0.05);
+  cyl(chassis, A.trim, 0.14, 0.24, 0, 0.72, 0.16);
+  for (let k = 0; k < 4; k++) box(A.chrome, 0.36, 0.014, 0.3, 0, 0.65 + k * 0.05, 0.16);
+  [-1, 1].forEach(side => cyl(chassis, A.chrome, 0.11, 0.04, side * 0.22, 0.52, -0.04, 'x'));
+  tube(A.chrome, [0.12, 0.66, 0.3], [0.3, 0.55, 0.34], 0.065);
+  tube(A.chrome, [0.3, 0.55, 0.34], [0.32, 0.55, -0.45], 0.065);
+  tube(A.chrome, [0.32, 0.55, -0.45], [0.32, 0.68, -0.8], 0.065);
+  cyl(chassis, A.chrome, 0.095, 0.48, 0.32, 0.69, -1.02, 'z');
+  cyl(chassis, A.black, 0.105, 0.06, 0.32, 0.69, -1.25, 'z');
+  cyl(chassis, A.darkSteel, 0.05, 0.03, 0.32, 0.69, -1.29, 'z');
+
+  // ---- carrozzeria ------------------------------------------------------
+  shell('nose', bodyMat, [
+    [0.56, 0.74], [1.17, 0.74], [1.2, 0.93], [0.98, 1.03], [0.56, 1.07]
+  ], 0.64);
+  shell('tank', bodyMat, [
+    [0.1, 0.9], [0.66, 0.9], [0.6, 1.09], [0.36, 1.21], [0.13, 1.11]
+  ], 0.42);
+  shell('tail', bodyMat, [
+    [-1.14, 0.8], [-0.6, 0.75], [-0.6, 0.99], [-1.02, 1.03], [-1.19, 0.94]
+  ], 0.64);
+  shell('seat', A.interior, [
+    [-0.92, 0.97], [0.12, 0.96], [0.19, 1.07], [-0.02, spec.seatY + 0.06],
+    [-0.7, spec.seatY + 0.06], [-0.95, 1.14]
+  ], 0.38);
+  box(A.trim, 0.39, 0.014, 0.03, 0, 1.105, -0.58);                       // cucitura sella
+  box(A.chrome, 0.12, 0.025, 0.1, 0, 1.2, 0.34);                         // tappo serbatoio
+  // fascia sportiva sul muso e sul serbatoio
+  [-1, 1].forEach(side => {
+    tube(A.plate, [side * 0.1, 1.072, 0.58], [side * 0.1, 1.035, 0.97], 0.04);
+    box(accentMat, 0.012, 0.07, 0.4, side * 0.325, 0.87, 0.82);
+  });
+
+  // fari anteriori "cattivi" nella mascherina
+  box(A.black, 0.6, 0.15, 0.04, 0, 0.84, 1.19);
+  [-1, 1].forEach(side => {
+    const lamp = vb(chassis, headlightMat, 0.19, 0.085, 0.04, side * 0.18, 0.855, 1.215, false);
+    lamp.rotation.z = side * 0.18;
+    u.headlightBulbs.push(lamp);
+  });
+  [0, 1, 2].forEach(k => box(A.chrome, 0.1, 0.014, 0.02, 0, 0.8 + k * 0.04, 1.215));
+
+  // paraurti anteriore con verricello
+  [-1, 1].forEach(side => {
+    tube(A.black, [side * 0.26, 0.42, 0.95], [side * 0.34, 0.52, 1.37], 0.06);
+    tube(A.black, [side * 0.34, 0.52, 1.37], [side * 0.34, 0.78, 1.36], 0.06);
+    tube(A.black, [side * 0.34, 0.76, 1.36], [side * 0.58, 0.68, 1.34], 0.05);
+  });
+  tube(A.black, [-0.36, 0.78, 1.36], [0.36, 0.78, 1.36], 0.06);
+  tube(A.black, [-0.36, 0.52, 1.37], [0.36, 0.52, 1.37], 0.06);
+  cyl(chassis, A.chrome, 0.065, 0.28, 0, 0.62, 1.29, 'x');
+  box(springMat, 0.06, 0.07, 0.04, 0, 0.55, 1.38);                       // gancio
+
+  // portapacchi anteriore e posteriore
+  const rack = (z0, z1, y, standY) => {
+    [-0.34, -0.11, 0.11, 0.34].forEach(x => tube(A.darkSteel, [x, y, z0], [x, y, z1], 0.032));
+    [z0, z1].forEach(z => tube(A.darkSteel, [-0.36, y, z], [0.36, y, z], 0.04));
+    [-0.3, 0.3].forEach(x => [z0, z1].forEach(z => tube(A.darkSteel, [x, standY, z], [x, y, z], 0.03)));
+  };
+  rack(0.75, 1.15, 1.13, 0.96);
+  rack(-1.32, -1.0, 1.11, 0.93);
+
+  // fanale posteriore, targa e gancio traino
+  box(A.black, 0.54, 0.12, 0.03, 0, 0.9, -1.19);
+  [-0.18, 0.18].forEach(x => box(brakeMat, 0.14, 0.08, 0.035, x, 0.9, -1.205));
+  box(A.plate, 0.26, 0.14, 0.02, -0.03, 0.72, -1.17);
+  tube(A.black, [0, 0.45, -0.95], [0, 0.45, -1.3], 0.06);
+  cyl(chassis, A.chrome, 0.045, 0.07, 0, 0.49, -1.3);
+
+  // ---- manubrio ---------------------------------------------------------
+  tube(A.darkSteel, [0, 1.0, 0.66], [0, 1.36, grip.z + 0.05], 0.085);
+  [-1, 1].forEach(side => {
+    tube(A.chrome, [side * 0.08, 1.33, grip.z + 0.05], [side * 0.14, grip.y, grip.z], 0.04);
+    tube(A.black, [side * 0.14, grip.y, grip.z], [side * 0.47, grip.y, grip.z], 0.04);
+    cyl(chassis, A.rubber, 0.036, 0.15, side * grip.x, grip.y, grip.z, 'x');
+    cyl(chassis, A.chrome, 0.032, 0.025, side * 0.475, grip.y, grip.z, 'x');
+    // leve, paramani e specchietti
+    tube(A.chrome, [side * 0.29, grip.y, grip.z + 0.05], [side * 0.43, grip.y - 0.01, grip.z + 0.08], 0.018);
+    const guard = box(bodyMat, 0.18, 0.11, 0.035, side * 0.4, grip.y + 0.005, grip.z + 0.13);
+    guard.rotation.y = side * 0.3;
+    tube(A.black, [side * 0.26, grip.y, grip.z], [side * 0.33, grip.y + 0.19, grip.z + 0.04], 0.018);
+    box(A.black, 0.13, 0.08, 0.03, side * 0.36, grip.y + 0.22, grip.z + 0.04);
+    box(A.chrome, 0.11, 0.06, 0.008, side * 0.36, grip.y + 0.22, grip.z + 0.022);
+  });
+  tube(A.black, [-0.14, grip.y, grip.z], [0.14, grip.y, grip.z], 0.04);
+  box(springMat, 0.18, 0.055, 0.06, 0, grip.y, grip.z);                  // imbottitura centrale
+  const dash = box(A.black, 0.2, 0.1, 0.07, 0, 1.38, grip.z + 0.11);
+  dash.rotation.x = 0.5;
+  const screen = box(screenMat, 0.12, 0.045, 0.01, 0, 1.4, grip.z + 0.072);
+  screen.rotation.x = 0.5;
+
+  addVehicleBeam(group, [0, 0.86, 1.22], 0, [0, 0.3, 18]);
+
+  u.isBike = true;
+  u.isQuad = true;
+  u.bikeSpec = spec;
+  u.bikeRig = {
+    gripX: grip.x, gripY: grip.y, gripZ: grip.z,
+    pegX: spec.peg.x, pegY: spec.peg.y, pegZ: spec.peg.z
+  };
+  u.vehicleType = 'quad';
+  u.seat = spec.seat;
+  u.engineAnchor = [0, 0.85, 0.18];
+  u.hasDriver = false;
+  u.driverMesh = null;
+  u.vx = 0;
+  u.vz = 0;
+  u.health = 100;
+  u.speedMult = 1;
+  u.collisionCooldown = 0;
+  u.isWrecked = false;
+  u.breakEffects = null;
+  u.currentSpeed = 0;
+  u.collisionRadius = spec.collisionRadius;
+  u.bodyRadius = spec.bodyRadius;
+  u.driveSpeedRange = spec.driveSpeed;
+  u.accelRate = 12;
+  u.brakeRate = 24;
+  u.turnRate = 2.3;
+  u.rollScale = 0.35;
+  u.leanScale = 0;
+  u.topSpeedMult = 1;
+  u.commandMaxKmh = 80;
+  u.beamPower = 18;
+  u.playerDrivable = true;
+
+  // ---- ottimizzazione -----------------------------------------------------
+  // tutti i pezzi fissi con lo stesso materiale diventano un'unica mesh:
+  // tanti dettagli, ma pochissime draw call (e nessun calo di FPS)
+  const bake = (parent, name) => {
+    const byMaterial = new Map();
+    parent.children.filter(c => c.geometry).forEach(c => {
+      if (!byMaterial.has(c.material)) byMaterial.set(c.material, []);
+      byMaterial.get(c.material).push(c);
+    });
+    let index = 0;
+    byMaterial.forEach((meshes, material) => {
+      const key = name + '_' + index++;
+      let geometry = cache[key];
+      if (!geometry) {
+        const positions = [], normals = [];
+        meshes.forEach(mesh => {
+          mesh.updateMatrix();
+          const part = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+          part.applyMatrix4(mesh.matrix);
+          const p = part.attributes.position.array, n = part.attributes.normal.array;
+          for (let i = 0; i < p.length; i++) {
+            positions.push(p[i]);
+            normals.push(n[i]);
+          }
+          part.dispose();
+        });
+        geometry = cache[key] = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      }
+      const merged = new THREE.Mesh(geometry, material);
+      merged.castShadow = meshes.some(m => m.castShadow);
+      meshes.forEach(m => parent.remove(m));
+      parent.add(merged);
+    });
+  };
+  bake(chassis, 'chassis');
+  u.wheels.forEach((spin, i) => bake(spin, positions[i][0] < 0 ? 'wheelL' : 'wheelR'));
+  u.headlightBulbs = chassis.children.filter(m => m.material === headlightMat);
+
+  scene.add(group);
+  return group;
+}
+
+// ---------------------------------------------------------------------
+// SEDUTA SULLA MOTO (player e civili)
+// Bacino sulla sella, mani sulle manopole, piedi sulle pedane: ginocchia
+// e gomiti vengono calcolati per ogni moto e per ogni corporatura.
+// ---------------------------------------------------------------------
+const RIDER_SOLE = 0.068;     // dal centro della scarpa alla suola
+const RIDER_SHOE_Y = 0.285;   // dal ginocchio al centro della scarpa
+const _down = new THREE.Vector3(0, -1, 0);
+
+// salva (una sola volta) la posa "a piedi" di una parte del corpo
+function rememberRiderPart(rider, part) {
+  const saved = rider.userData.savedPose || (rider.userData.savedPose = []);
+  if (!part || saved.some(e => e.part === part)) return;
+  saved.push({
+    part, position: part.position.clone(), quaternion: part.quaternion.clone(),
+    scale: part.scale.clone(), visible: part.visible
+  });
+}
+
+// riporta il personaggio in piedi (quando scende, viene espulso o va in auto)
+function resetRiderPose(rider) {
+  const saved = rider && rider.userData.savedPose;
+  if (!saved) return;
+  saved.forEach(e => {
+    e.part.position.copy(e.position);
+    e.part.quaternion.copy(e.quaternion);
+    e.part.scale.copy(e.scale);
+    e.part.visible = e.visible;
+  });
+  rider.userData.savedPose = null;
+}
+
+// arto a due segmenti: orienta "upper" e "joint" in modo che l'estremita'
+// arrivi su "target"; "pole" indica da che parte piegare ginocchio/gomito
+function solveRiderLimb(upper, joint, l1, l2, target, pole) {
+  const toTarget = target.clone().sub(upper.position);
+  const dist = Math.max(Math.abs(l1 - l2) + 0.001, Math.min(l1 + l2 - 0.001, toTarget.length()));
+  const dir = toTarget.normalize();
+  const cosA = Math.max(-1, Math.min(1, (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist)));
+  const side = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
+  const upperDir = dir.clone().multiplyScalar(cosA)
+    .add(side.multiplyScalar(Math.sqrt(1 - cosA * cosA)));
+  const lowerDir = dir.clone().multiplyScalar(dist)
+    .sub(upperDir.clone().multiplyScalar(l1)).normalize();
+  upper.quaternion.setFromUnitVectors(_down, upperDir);
+  lowerDir.applyQuaternion(upper.quaternion.clone().conjugate());
+  joint.quaternion.setFromUnitVectors(_down, lowerDir);
+}
+
+function poseBikeRider(vehicle, rider) {
+  const u = vehicle.userData, spec = u.bikeSpec, rig = u.bikeRig, seat = u.seat;
+  const limbs = rider.userData.limbs;
+  const k = seat.s / vehicle.scale.x;                 // scala del pilota nel chassis
+  const hipLocal = limbs ? limbs.leftLeg.position.y : 0.72;
+  const hipY = spec.seatY + 0.05 + 0.1 * k;           // bacino appoggiato sulla sella
+  const hipZ = seat.z;
+
+  // lunghezze di braccia (dipendono dalla corporatura)
+  let upperArm = 0, foreArm = 0;
+  if (limbs && limbs.leftElbow) {
+    upperArm = -limbs.leftElbow.position.y;
+    foreArm = -limbs.leftHand.position.y;
+  }
+
+  // inclinazione del busto: quella tipica della moto, aumentata o ridotta
+  // quanto basta perche' le mani arrivino comode al manubrio
+  let lean = spec.riderLean || 0;
+  if (upperArm) {
+    const shoulder = limbs.leftArm.position;
+    const height = (shoulder.y - hipLocal) * k;
+    let best = Infinity;
+    for (let step = -12; step <= 24; step++) {
+      const test = (spec.riderLean || 0) + step * 0.02;
+      const dy = rig.gripY - (hipY + height * Math.cos(test));
+      const dz = rig.gripZ - (hipZ + height * Math.sin(test));
+      const dx = rig.gripX - Math.abs(shoulder.x) * k;
+      const reach = Math.hypot(dx, dy, dz) / ((upperArm + foreArm) * k);
+      const cost = Math.max(0, reach - 0.93) * 8 + Math.max(0, 0.75 - reach) * 3 +
+        Math.abs(step * 0.02);
+      if (cost < best) { best = cost; lean = test; }
+    }
+  }
+
+  rider.position.set(seat.x, hipY - hipLocal * k * Math.cos(lean), hipZ - hipLocal * k * Math.sin(lean));
+  rider.scale.setScalar(k);
+  rider.rotation.set(lean, 0, 0);
+  if (!limbs) return;
+
+  // da coordinate della moto (chassis) a coordinate del pilota
+  const toRider = (x, y, z) => {
+    const dy = y - rider.position.y, dz = z - rider.position.z;
+    return new THREE.Vector3(
+      (x - rider.position.x) / k,
+      (dy * Math.cos(lean) + dz * Math.sin(lean)) / k,
+      (dz * Math.cos(lean) - dy * Math.sin(lean)) / k
+    );
+  };
+
+  [[-1, 'left'], [1, 'right']].forEach(([sd, name]) => {
+    const leg = limbs[name + 'Leg'], arm = limbs[name + 'Arm'];
+    const knee = limbs[name + 'Knee'], elbow = limbs[name + 'Elbow'], hand = limbs[name + 'Hand'];
+    [leg, arm, knee, elbow].forEach(part => rememberRiderPart(rider, part));
+    leg.visible = true;
+    arm.visible = true;
+
+    const foot = toRider(sd * rig.pegX, rig.pegY + 0.015 + RIDER_SOLE * k, rig.pegZ - 0.04 * k);
+    const grip = toRider(sd * rig.gripX, rig.gripY + 0.02, rig.gripZ);
+
+    if (knee) {
+      const shoe = knee.children[knee.children.length - 1];
+      rememberRiderPart(rider, shoe);
+      const thigh = -knee.position.y;
+      // se la pedana e' lontana la gamba si allunga leggermente
+      const stretch = Math.max(1, Math.min(1.2,
+        foot.distanceTo(leg.position) / ((thigh + RIDER_SHOE_Y) * 0.95)));
+      leg.scale.setScalar(stretch);
+      solveRiderLimb(leg, knee, thigh * stretch, RIDER_SHOE_Y * stretch,
+        foot, new THREE.Vector3(sd * 0.25, 0.4, 1));
+      // scarpa sempre piatta sulla pedana
+      shoe.quaternion.copy(leg.quaternion).multiply(knee.quaternion).conjugate();
+      shoe.quaternion.multiply(rider.quaternion.clone().conjugate());
+      shoe.position.set(0, -RIDER_SHOE_Y, 0);
+    } else {
+      leg.quaternion.setFromUnitVectors(_down, foot.sub(leg.position).normalize());
+    }
+
+    if (elbow) {
+      const stretch = Math.max(1, Math.min(1.2,
+        grip.distanceTo(arm.position) / ((upperArm + foreArm) * 0.97)));
+      arm.scale.setScalar(stretch);
+      solveRiderLimb(arm, elbow, upperArm * stretch, foreArm * stretch,
+        grip, new THREE.Vector3(sd * 0.7, -0.7, -0.2));
+    } else if (hand) {
+      arm.quaternion.setFromUnitVectors(_down, grip.sub(arm.position).normalize());
+    }
+  });
+
+  // la testa resta dritta, lo sguardo sulla strada
+  const neckY = limbs.leftArm.position.y + 0.08;
+  const tilt = -lean * 0.75;
+  rider.children.forEach(part => {
+    if (part.position.y <= neckY) return;
+    rememberRiderPart(rider, part);
+    const dy = part.position.y - neckY, dz = part.position.z;
+    part.position.y = neckY + dy * Math.cos(tilt) - dz * Math.sin(tilt);
+    part.position.z = dy * Math.sin(tilt) + dz * Math.cos(tilt);
+    part.rotation.x += tilt;
+  });
+
+  // l'arma in mano sparisce mentre si guida
+  const weapon = rider.userData.weaponMesh;
+  if (weapon) {
+    rememberRiderPart(rider, weapon);
+    weapon.visible = false;
+  }
+}
+
+// busto corto (autisti civili): aggiunge il bacino, altrimenti in moto si vede un buco
+function addRiderPelvis(rider) {
+  if (rider.userData.hasPelvis) return;
+  const body = rider.children.find(c => c.isMesh && c.geometry.type !== 'SphereGeometry');
+  if (!body) return;
+  body.geometry.computeBoundingBox();
+  const bottom = body.position.y + body.geometry.boundingBox.min.y;
+  if (bottom <= 0.74) return;
+  const height = bottom - 0.66 + 0.06;
+  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, height, 12), body.material);
+  pelvis.scale.z = 0.75;
+  pelvis.position.y = 0.66 + height / 2;
+  pelvis.castShadow = true;
+  rider.add(pelvis);
+  rider.userData.hasPelvis = true;
+}
+
+function mountBikeRider(vehicle, driver) {
+  const u = vehicle.userData;
+
+  if (u.driverMesh && u.driverMesh !== driver) {
+    resetRiderPose(u.driverMesh);
+    if (u.driverMesh.parent) u.driverMesh.parent.remove(u.driverMesh);
+  }
+
+  resetRiderPose(driver);
+  addRiderPelvis(driver);
+  poseBikeRider(vehicle, driver);
+  (u.chassis || vehicle).add(driver);
+  u.hasDriver = true;
+  u.driverMesh = driver;
+}
+
+function mountPlayerInVehicle(vehicle) {
+  if (vehicle.userData.isBike) {
+    mountBikeRider(vehicle, player);
+    return;
+  }
+  resetRiderPose(player);
+
+  const seat = vehicle.userData.seat;
+  if (seat) {
+    const headTopY = player.userData.headTopY || 2.17;
+    const bodyBottomY = player.userData.bodyBottomY || 0.4;
+    const floorY = Number.isFinite(vehicle.userData.cabinFloorY)
+      ? vehicle.userData.cabinFloorY
+      : seat.y;
+    const roofY = vehicle.userData.cabinRoofY;
+    const cabinScale = Number.isFinite(roofY)
+      ? (roofY - floorY - 0.1) / (headTopY - bodyBottomY)
+      : seat.s;
+    const occupantScale = Number.isFinite(cabinScale) ? Math.min(seat.s, cabinScale) : seat.s;
+    player.position.set(seat.x, floorY + 0.02 - bodyBottomY * occupantScale, seat.z);
+    player.scale.setScalar(occupantScale);
+  } else if (vehicle.userData.isTruck) {
+    player.position.set(0, 0.7, 0.1);
+    player.scale.set(1.12, 1.12, 1.12);
+  } else {
+    throw new Error(`Missing driver seat for vehicle type "${vehicle.userData.vehicleType || 'unknown'}"`);
+  }
+  player.rotation.set(0, 0, 0);
+  const limbs = player.userData.limbs;
+  if (limbs) {
+    ['leftLeg', 'rightLeg', 'leftArm', 'rightArm'].forEach(key => {
+      if (limbs[key]) limbs[key].visible = false;
+    });
+  }
+  vehicle.add(player);
+  vehicle.userData.hasDriver = true;
+  vehicle.userData.driverMesh = player;
 }
 
 // ---------------------------------------------------------------------
@@ -513,7 +1394,8 @@ function createVehicleBreakEffects(vehicle, level = 3) {
 
   fx.userData = {smoke, fire, sparks, flash, level: 0, flashAge: 0};
   u.breakEffects = fx;
-  vehicle.add(fx);
+  // sulle moto gli effetti stanno nel chassis (seguono l'inclinazione)
+  (u.isBike && u.chassis ? u.chassis : vehicle).add(fx);
   setVehicleEffectLevel(vehicle, level);
   return fx;
 }
@@ -525,15 +1407,24 @@ function applyWreckLook(vehicle) {
     m.metalness = 0.25;
     m.roughness = 0.9;
   });
-  if (u.chassis) {
-    u.chassis.position.y = -0.05;
-    u.chassis.rotation.z = (Math.random() - 0.5) * 0.12;
-    u.chassis.rotation.x = (Math.random() - 0.5) * 0.06;
+  if (u.isBike && !u.isQuad) {
+    // la moto cade su un fianco
+    if (u.chassis) {
+      u.chassis.position.y = 0.12;
+      u.chassis.rotation.x = 0;
+      u.chassis.rotation.z = (Math.random() < 0.5 ? -1 : 1) * 1.4;
+    }
+  } else {
+    if (u.chassis) {
+      u.chassis.position.y = -0.05;
+      u.chassis.rotation.z = (Math.random() - 0.5) * 0.12;
+      u.chassis.rotation.x = (Math.random() - 0.5) * 0.06;
+    }
+    (u.wheelPivots || []).forEach(p => {
+      p.scale.y = 0.8;
+      p.position.y = (u.wheelRadius || 0.42) * 0.8;
+    });
   }
-  (u.wheelPivots || []).forEach(p => {
-    p.scale.y = 0.8;
-    p.position.y = (u.wheelRadius || 0.42) * 0.8;
-  });
   if (u.doors) {
     u.doors.left.target = u.doors.left.openAngle * 0.4;
     u.doors.right.target = u.doors.right.openAngle * 0.25;
@@ -545,7 +1436,10 @@ function applyWreckLook(vehicle) {
 function breakVehicle(vehicle) {
   if (!vehicle || vehicle.userData.isWrecked) return;
   const driver = vehicle.userData.driverMesh;
-  if (driver) ejectCivilianDriver(vehicle, driver);
+  if (driver) {
+    if (driver === player && vehicle === car) unmountPlayerFromVehicle(vehicle);
+    else ejectCivilianDriver(vehicle, driver);
+  }
   vehicle.userData.isWrecked = true;
   vehicle.userData.wreckedAt = clock.elapsedTime;
   vehicle.userData.speedMult = 0;
@@ -570,29 +1464,55 @@ function breakVehicle(vehicle) {
 }
 
 function ejectCivilianDriver(vehicle, driver) {
+  setVehicleBrakeLights(vehicle, false);
   const worldPosition = new THREE.Vector3();
   driver.getWorldPosition(worldPosition);
   const side = driver.position.x < 0 ? -1 : 1; // scende dal lato in cui era seduto
-  vehicle.remove(driver);
+  if (driver.parent) driver.parent.remove(driver); // sulle moto e' figlio del chassis
+  resetRiderPose(driver);                          // gambe, braccia e testa in posa normale
   worldPosition.x += Math.cos(vehicle.rotation.y) * 2.4 * side;
   worldPosition.z -= Math.sin(vehicle.rotation.y) * 2.4 * side;
   worldPosition.y = 0;
   driver.position.copy(worldPosition);
   driver.rotation.y = vehicle.rotation.y;
   driver.scale.set(1, 1, 1);                       // ripristina scala (seduto/camion)
+  driver.rotation.x = 0;                           // ripristina postura (moto)
   const limbs = driver.userData.limbs;
   if (limbs) {                                      // ripristina gambe e braccia
-    ['leftLeg', 'rightLeg', 'leftArm', 'rightArm'].forEach(k => { if (limbs[k]) limbs[k].visible = true; });
+    ['leftLeg', 'rightLeg', 'leftArm', 'rightArm'].forEach(k => {
+      if (limbs[k]) { limbs[k].visible = true; limbs[k].rotation.x = 0; }
+    });
   }
   driver.userData.seated = false;
   scene.add(driver);
-  pedestrians.push({
-    mesh: driver,
-    dir: vehicle.rotation.y,
-    speed: 1.2 + Math.random() * 0.5,
-    timer: 0,
-    alive: true
-  });
+  if (driver !== player) {
+    pedestrians.push({
+      mesh: driver,
+      dir: vehicle.rotation.y,
+      speed: 1.2 + Math.random() * 0.5,
+      timer: 0,
+      alive: true
+    });
+  }
+}
+
+function unmountPlayerFromVehicle(vehicle) {
+  if (!vehicle) return;
+  if (vehicle.userData.driverMesh !== player) return;
+  setVehicleBrakeLights(vehicle, false);
+  if (player.parent) player.parent.remove(player);
+  resetRiderPose(player);
+  player.scale.set(1, 1, 1);
+  player.rotation.set(0, vehicle.rotation.y, 0);
+  const limbs = player.userData.limbs;
+  if (limbs) {
+    ['leftLeg', 'rightLeg', 'leftArm', 'rightArm'].forEach(key => {
+      if (limbs[key]) limbs[key].visible = true;
+    });
+  }
+  vehicle.userData.hasDriver = false;
+  vehicle.userData.driverMesh = null;
+  scene.add(player);
 }
 
 function disposeVehicle(vehicle) {
@@ -753,7 +1673,6 @@ function buildClosedTruck(colorHex) {
     vb(tractor, black, 0.2, 0.38, 0.14, s * 1.57, 2.6, 0.68);
     vb(tractor, trim, 0.3, 0.18, 1.55, s * 1.3, 0.98, -0.3);
     const tank = new THREE.Mesh(A.cyl, chrome);
-    tank.scale.set(0.28, 1.55 / 2 * 2 * 0.5, 0.28);
     tank.scale.set(0.28, 1.55, 0.28);
     tank.rotation.z = Math.PI / 2;
     tank.position.set(s * 1.3, 0.92, -0.72);
@@ -859,36 +1778,32 @@ function buildCar() {
 // ---------------------------------------------------------------------
 
 // ---------------------------------------------------------------------
-// AUTO CIVILI RUBABILI
+// AUTO E MOTO CIVILI RUBABILI
 // ---------------------------------------------------------------------
 function createCivilianDriverMesh() {
   const g = new THREE.Group();
   const colors = [0xffa500, 0x66cc66, 0xcc6699, 0xffffff, 0x999999, 0x00cccc];
-  const skins = [0xffd9b3, 0xe8b98a, 0xc68642, 0x8d5524, 0x5c3a21];
-  const hairs = [0x1a1410, 0x3b2a1a, 0x8a6a3a, 0xc9c9c9, 0x6b2b1a];
+  // pelle, capelli e pantaloni arrivano da actors.js: l'aspetto va scelto
+  // PRIMA di arti e volto, cosi' testa e mani hanno lo stesso colore
+  const look = randomCharacterLook();
+  g.userData.look = look;
+  g.userData.isCivilian = true;
   const mat = new THREE.MeshStandardMaterial({color: colors[Math.floor(Math.random() * colors.length)]});
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.6, 8), mat);
   body.position.y = 1.15;
   const head = new THREE.Mesh(
     new THREE.SphereGeometry(0.24, 8, 8),
-    new THREE.MeshStandardMaterial({color: skins[Math.floor(Math.random() * skins.length)]})
+    new THREE.MeshStandardMaterial({color: look.skin})
   );
   head.position.y = 1.62;
-  const hair = new THREE.Mesh(
-    new THREE.SphereGeometry(0.25, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2),
-    new THREE.MeshStandardMaterial({color: hairs[Math.floor(Math.random() * hairs.length)], roughness: 0.9})
-  );
-  hair.position.y = 1.64;
-  hair.rotation.x = -0.25;
-  g.add(body, head, hair);
+  g.add(body, head);
   addHumanoidLimbs(g, mat, 1.1);
-  g.userData.isCivilian = true;
   g.userData.seated = true;
   g.userData.limbs.leftLeg.visible = false;
   g.userData.limbs.rightLeg.visible = false;
   g.userData.limbs.leftArm.visible = false;
   g.userData.limbs.rightArm.visible = false;
-  addSimpleFace(g, 1.62, 0.86);
+  addSimpleFace(g, 1.62, 0.86);     // aggiunge anche i capelli
   return g;
 }
 
@@ -904,34 +1819,78 @@ function randomParkingSpot() {
 }
 
 function randomTrafficWaypoint(vehicle) {
-  const roadIndexX = Math.round((vehicle.position.x + CITY_HALF) / BLOCK_SIZE);
-  const roadIndexZ = Math.round((vehicle.position.z + CITY_HALF) / BLOCK_SIZE);
-  const roadX = -CITY_HALF + Math.max(0, Math.min(BLOCKS, roadIndexX)) * BLOCK_SIZE;
-  const roadZ = -CITY_HALF + Math.max(0, Math.min(BLOCKS, roadIndexZ)) * BLOCK_SIZE;
+  const roadCenter = getTrafficRoadCenter(vehicle);
   const alongRoad = (Math.random() - 0.5) * BLOCKS * BLOCK_SIZE * 0.86;
   const verticalRoad = vehicle.userData.trafficAxis === 'vertical';
 
-  return verticalRoad ? {x: roadX, z: alongRoad} : {x: alongRoad, z: roadZ};
+  return verticalRoad ? {x: roadCenter, z: alongRoad} : {x: alongRoad, z: roadCenter};
+}
+
+function getTrafficRoadCenter(vehicle) {
+  const u = vehicle.userData;
+  if (!u.trafficAxis) {
+    u.trafficAxis = Math.abs(Math.sin(vehicle.rotation.y)) < 0.5 ? 'vertical' : 'horizontal';
+  }
+  if (!Number.isFinite(u.trafficRoadCenter)) {
+    const coordinate = u.trafficAxis === 'vertical' ? vehicle.position.x : vehicle.position.z;
+    const roadIndex = Math.max(0, Math.min(BLOCKS, Math.round((coordinate + CITY_HALF) / BLOCK_SIZE)));
+    u.trafficRoadCenter = -CITY_HALF + roadIndex * BLOCK_SIZE;
+  }
+  return u.trafficRoadCenter;
+}
+
+function keepTrafficVehicleOnRoad(vehicle) {
+  const u = vehicle.userData;
+  const roadCenter = getTrafficRoadCenter(vehicle);
+  const verticalRoad = u.trafficAxis === 'vertical';
+  const {halfWidth, halfLength} = getVehicleCollisionSize(vehicle);
+  const sin = Math.abs(Math.sin(vehicle.rotation.y));
+  const cos = Math.abs(Math.cos(vehicle.rotation.y));
+  const halfAcross = verticalRoad
+    ? halfWidth * cos + halfLength * sin
+    : halfWidth * sin + halfLength * cos;
+  const maxOffset = Math.max(0, ROAD_WIDTH / 2 - halfAcross);
+  const center = getVehicleCollisionCenter(vehicle);
+  const across = verticalRoad ? center.x : center.z;
+  const constrained = Math.max(roadCenter - maxOffset, Math.min(roadCenter + maxOffset, across));
+
+  if (verticalRoad) vehicle.position.x += constrained - across;
+  else vehicle.position.z += constrained - across;
+}
+
+// Fabbrica generica: 'supercar' | 'truck' | tipi moto | tipi auto
+function buildVehicleOfType(type, color) {
+  if (type === 'supercar') return buildSupercar(color);
+  if (type === 'truck') return buildClosedTruck(color);
+  if (type === 'quad') return buildQuad(color);
+  if (BIKE_TYPES[type]) return buildMotorcycle(color, type);
+  return buildVehicle(color, type);
 }
 
 function pickCivilianVehicleType() {
   const r = Math.random();
-  if (r < 0.10) return 'supercar';
-  if (r < 0.32) return 'truck';
-  if (r < 0.55) return 'suv';
-  if (r < 0.78) return 'hatch';
+  if (r < 0.06) return 'supercar';
+  if (r < 0.11) return 'supermoto';
+  if (r < 0.21) return 'scooter';
+  if (r < 0.30) return 'cruiser';
+  if (r < 0.35) return 'quad';
+  if (r < 0.50) return 'truck';
+  if (r < 0.66) return 'suv';
+  if (r < 0.83) return 'hatch';
+  if (r < 0.91) return 'naked';
   return 'sedan';
 }
 
-function spawnCivilianCars(n, candidateFactory = randomParkingSpot, forcedType = null) {
+function spawnCivilianCars(n, candidateFactory = randomParkingSpot, forcedType = null, withDrivers = true) {
   const palette = [0x2f6fd9, 0xdadada, 0x2fa85a, 0xd9c62f, 0x8a4fd9, 0xd96b2f, 0x2f2f2f, 0xb5231f, 0x1f3d7a];
+  const bikePalette = [0xd32f2f, 0x1565c0, 0xf5f5f5, 0x212121, 0xff6a00, 0xffd600, 0x2e7d32];
   for (let i = 0; i < n; i++) {
-    const color = palette[Math.floor(Math.random() * palette.length)];
-    const type = forcedType || pickCivilianVehicleType();
+    const type = (Array.isArray(forcedType) ? forcedType[i] : forcedType) || pickCivilianVehicleType();
     const isTruck = type === 'truck';
-    const v = type === 'supercar' ? buildSupercar(color)
-      : isTruck ? buildClosedTruck(color)
-      : buildVehicle(color, type);
+    const isBike = !!BIKE_TYPES[type] || type === 'quad';
+    const pal = isBike ? bikePalette : palette;
+    const color = pal[Math.floor(Math.random() * pal.length)];
+    const v = buildVehicleOfType(type, color);
     const spot = findSafeVehiclePosition(v, attempt => candidateFactory(attempt, i));
     if (!spot) {
       scene.remove(v);
@@ -941,26 +1900,37 @@ function spawnCivilianCars(n, candidateFactory = randomParkingSpot, forcedType =
     v.position.set(spot.x, 0, spot.z);
     v.rotation.y = spot.rot;
 
-    const driver = createCivilianDriverMesh();
-    if (isTruck) {
-      driver.position.set(0, 0.7, 0.1);
-      driver.scale.set(1.12, 1.12, 1.12);
-    } else {
-      const seat = v.userData.seat;
-      driver.position.set(seat.x, seat.y, seat.z);
-      driver.scale.setScalar(seat.s);
+    if (withDrivers) {
+      const driver = createCivilianDriverMesh();
+      if (isBike) {
+        mountBikeRider(v, driver);
+      } else {
+        if (isTruck) {
+          driver.position.set(0, 0.7, 0.1);
+          driver.scale.set(1.12, 1.12, 1.12);
+        } else {
+          const seat = v.userData.seat;
+          driver.position.set(seat.x, seat.y, seat.z);
+          driver.scale.setScalar(seat.s);
+        }
+        v.add(driver);
+        v.userData.hasDriver = true;
+        v.userData.driverMesh = driver;
+      }
     }
-    v.add(driver);
-    v.userData.hasDriver = true;
-    v.userData.driverMesh = driver;
 
-    // traffico: l'auto gira per la citta' finche' ha un autista vivo a bordo
+    // traffico: il veicolo gira per la citta' finche' ha un autista vivo a bordo
     v.userData.trafficAxis = Math.abs(Math.sin(spot.rot)) < 0.5 ? 'vertical' : 'horizontal';
     v.userData.waypoint = randomTrafficWaypoint(v);
-    v.userData.driveSpeed = type === 'supercar' ? 35 + Math.random() * 12
-      : isTruck ? 12 + Math.random() * 4
-      : type === 'suv' ? 17 + Math.random() * 7
-      : 18 + Math.random() * 8;
+    if (isBike) {
+      const [lo, hi] = v.userData.driveSpeedRange;
+      v.userData.driveSpeed = lo + Math.random() * (hi - lo);
+    } else {
+      v.userData.driveSpeed = type === 'supercar' ? 35 + Math.random() * 12
+        : isTruck ? 12 + Math.random() * 4
+        : type === 'suv' ? 17 + Math.random() * 7
+        : 18 + Math.random() * 8;
+    }
 
     worldVehicles.push(v);
   }
@@ -973,7 +1943,7 @@ function spawnCivilianCars(n, candidateFactory = randomParkingSpot, forcedType =
 function scanObstacleAhead(v) {
   const fx = Math.sin(v.rotation.y), fz = Math.cos(v.rotation.y);
   const reach = 5 + Math.max(0, v.userData.currentSpeed || 0) * 0.55;
-  const halfW = 1.5;
+  const halfW = v.userData.isBike ? getVehicleCollisionSize(v).halfWidth : 1.5;
   let best = Infinity;
   const check = (px, pz, radius) => {
     const rx = px - v.position.x, rz = pz - v.position.z;
@@ -1007,7 +1977,7 @@ function updateTraffic(dt) {
   const now = clock.elapsedTime;
   for (const v of worldVehicles) {
     const u = v.userData;
-    if (!u.hasDriver || u.isWrecked) continue; // autista morto o auto rubata: resta ferma dov'e'
+    if (!u.hasDriver || u.isWrecked) continue; // autista morto o veicolo rubato: resta fermo dov'e'
     if (v === car && mode === 'car') continue;
 
     // scansione ostacoli a intervalli (risparmia CPU)
@@ -1055,17 +2025,19 @@ function updateTraffic(dt) {
     }
 
     const prev = u.currentSpeed || 0;
-    const rate = target > prev ? 14 : 28; // accelerazione / frenata
+    const rate = target > prev ? (u.accelRate || 14) : (u.brakeRate || 28); // accelerazione / frenata
     const cs = prev + Math.max(-rate * dt, Math.min(rate * dt, target - prev));
     u.currentSpeed = cs;
+    u.engineAcceleration = (cs - prev) / Math.max(dt, 0.001);
 
     // lo sterzo agisce in proporzione alla velocita'
     const grip = Math.min(1, Math.abs(cs) / 6 + 0.15);
-    v.rotation.y += diff * steerDir * Math.min(1, dt * 2.2) * grip;
+    v.rotation.y += diff * steerDir * Math.min(1, dt * (u.turnRate || 2.2)) * grip;
 
     const step = cs * dt;
-    const mv = slideMove(v.position.x, v.position.z, Math.sin(v.rotation.y) * step, Math.cos(v.rotation.y) * step, 1.6, v);
+    const mv = slideMove(v.position.x, v.position.z, Math.sin(v.rotation.y) * step, Math.cos(v.rotation.y) * step, u.bodyRadius || 1.6, v);
     v.position.x = mv.x; v.position.z = mv.z;
+    keepTrafficVehicleOnRoad(v);
     if (mv.blocked) {
       u.currentSpeed *= 0.2;
       u.reverseTimer = 0.9;
@@ -1073,7 +2045,7 @@ function updateTraffic(dt) {
     }
 
     updateVehicleDynamics(v, dt, cs, Math.max(-1, Math.min(1, diff * 1.2)) * steerDir, (cs - prev) / Math.max(dt, 0.001));
-    setVehicleBrakeLights(v, target < cs - 2);
+    setVehicleBrakeLights(v, !(u.reverseTimer > 0) && target < prev - 0.1);
   }
 }
 

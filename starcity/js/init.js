@@ -35,7 +35,7 @@ function spawnPoliceCarsInFront(count) {
   return spawned;
 }
 
-function spawnCivilCarsInFront(count, vehicleType = null) {
+function spawnCivilVehiclesInFront(vehicleTypes, withDrivers = true) {
   const target = mode === 'car' ? car : player;
   const heading = mode === 'car' ? car.rotation.y : yaw;
   const forwardX = Math.sin(heading);
@@ -44,7 +44,7 @@ function spawnCivilCarsInFront(count, vehicleType = null) {
   const sideZ = -Math.sin(heading);
   const beforeCount = worldVehicles.length;
 
-  spawnCivilianCars(count, (attempt, index) => {
+  spawnCivilianCars(vehicleTypes.length, (attempt, index) => {
     const row = Math.floor(index / 3);
     const column = index % 3 - 1;
     const retry = Math.max(0, attempt - 1);
@@ -57,15 +57,37 @@ function spawnCivilCarsInFront(count, vehicleType = null) {
       z: target.position.z + forwardZ * distance + sideZ * sideOffset,
       rot: heading
     };
-  }, vehicleType);
+  }, vehicleTypes, withDrivers);
 
   return worldVehicles.length - beforeCount;
+}
+
+function spawnCivilCarsInFront(count, vehicleType = null) {
+  return spawnCivilVehiclesInFront(Array(count).fill(vehicleType));
 }
 
 function executeConsoleCommand(command) {
   const parts = command.trim().split(/\s+/);
   const commandName = parts[0].toLowerCase();
   const objectName = parts[1] && parts[1].toLowerCase();
+
+  if (commandName === '/test' && parts.length === 2 &&
+      (objectName === 'spawnallbikes' || objectName === 'spawnallcars')) {
+    const vehicleTypes = objectName === 'spawnallbikes'
+      ? Object.keys(BIKE_TYPES)
+      : Object.keys(VEHICLE_TYPES).concat('truck', 'quad');
+    const spawned = spawnCivilVehiclesInFront(vehicleTypes, false);
+    if (spawned === vehicleTypes.length) {
+      showToast(objectName === 'spawnallbikes'
+        ? `Spawnate tutte le moto vuote: ${spawned}`
+        : `Spawnate tutte le auto e i veicoli vuoti: ${spawned}`);
+    } else if (spawned > 0) {
+      showToast(`Spawnati ${spawned} su ${vehicleTypes.length}: spazio insufficiente`);
+    } else {
+      showToast('Impossibile spawnare i veicoli: spazio insufficiente');
+    }
+    return;
+  }
 
   if (commandName === '/spawn' && objectName === 'supercar') {
     const count = parts.length === 2 ? 1 : Number(parts[2]);
@@ -262,6 +284,10 @@ function init() {
   const commandInput = document.getElementById('command-input');
   const commandConsole = document.getElementById('command-console');
   const inventoryBar = document.getElementById('inventory-bar');
+  const hud = document.getElementById('hud');
+  const debugPanel = document.getElementById('debug-panel');
+  let hudVisible = true;
+  let debugPanelVisible = false;
 
   const setConsoleVisible = visible => {
     if (!commandConsole || !inventoryBar) return;
@@ -310,10 +336,23 @@ function init() {
       }
       return;
     }
+    if (running && key === 't') {
+      e.preventDefault();
+      debugPanelVisible = !debugPanelVisible;
+      debugPanel.style.display = debugPanelVisible ? 'block' : 'none';
+      return;
+    }
+    if (running && key === 'h') {
+      e.preventDefault();
+      hudVisible = !hudVisible;
+      hud.style.display = hudVisible ? 'block' : 'none';
+      return;
+    }
     if (key === 'escape' && running) {
       togglePause();
       return;
     }
+    if (key === ' ' && running && mode === 'foot') e.preventDefault();
     keys[key] = true;
     handleKeyDown(e);
   });

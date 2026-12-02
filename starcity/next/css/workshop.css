@@ -1,0 +1,306 @@
+/* =====================================================================
+   OFFICINA — HUD delle modifiche
+   ===================================================================== */
+#workshop-hud {
+  position: fixed;
+  inset: 0;
+  display: none;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: 40;
+  color: #fff;
+  font-family: Consolas, 'Courier New', monospace;
+}
+
+#workshop-hud.visible {
+  display: flex;
+}
+
+#workshop-hud .ws-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 55vw);
+  height: 100%;
+  box-sizing: border-box;
+  padding: 16px max(16px, env(safe-area-inset-right)) 16px 16px;
+  background: rgba(8, 10, 14, 0.9);
+  border-left: 4px solid #f2c230;
+  pointer-events: auto;
+  cursor: default;
+}
+
+#workshop-hud button {
+  font-family: inherit;
+  color: #fff;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#workshop-hud button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+#workshop-hud button.is-locked {
+  opacity: 0.55;
+}
+
+.ws-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.ws-kicker {
+  color: #f2c230;
+  font-size: 11px;
+  letter-spacing: 2px;
+}
+
+#ws-vehicle {
+  margin: 2px 0 0;
+  font-size: 22px;
+  text-transform: uppercase;
+}
+
+#ws-money {
+  padding: 6px 10px;
+  border: 1px solid #53f2a0;
+  color: #53f2a0;
+  font-size: 18px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+#ws-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 10px 0;
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.ws-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.ws-tabs button {
+  padding: 9px 2px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ws-tabs button.is-active {
+  background: #f2c230;
+  border-color: #f2c230;
+}
+
+#workshop-hud .ws-tabs button.is-active {
+  color: #111;
+}
+
+#ws-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 10px 0;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+#ws-body h3 {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: #f2c230;
+  text-transform: uppercase;
+}
+
+#ws-body h3:first-child {
+  margin-top: 0;
+}
+
+.ws-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 6px;
+}
+
+.ws-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 2px solid transparent;
+}
+
+.ws-swatch:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.ws-swatch.is-active {
+  border-color: #2fe6ff;
+}
+
+.ws-dot {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.6);
+}
+
+.ws-dot-empty {
+  background: linear-gradient(135deg, transparent 45%, #ff3b3b 45% 55%, transparent 55%);
+}
+
+.ws-name {
+  font-size: 11px;
+  text-align: center;
+}
+
+.ws-price {
+  font-size: 11px;
+  font-weight: 700;
+  color: #53f2a0;
+}
+
+.ws-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  margin-bottom: 6px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ws-row-name {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ws-row-info {
+  margin-top: 2px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.ws-level {
+  color: #2fe6ff;
+  letter-spacing: 2px;
+  white-space: nowrap;
+}
+
+.ws-buy {
+  min-width: 82px;
+  padding: 8px 6px;
+  background: #1d7a4c;
+  border: 0;
+  font-weight: 700;
+}
+
+#ws-message {
+  min-height: 16px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: #ffce33;
+  text-align: center;
+}
+
+.ws-footer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ws-footer button {
+  padding: 11px 4px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 0;
+}
+
+#ws-repair {
+  background: #24528a;
+}
+
+#ws-exit {
+  background: #b8322c;
+}
+
+#workshop-prompt {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  display: none;
+  transform: translateX(-50%);
+  padding: 10px 18px;
+  background: #f2c230;
+  border: 0;
+  color: #111;
+  font: 700 13px Consolas, 'Courier New', monospace;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.7);
+  cursor: pointer;
+  touch-action: manipulation;
+  z-index: 30;
+}
+
+body.playing #workshop-prompt.visible {
+  display: block;
+}
+
+/* mentre il menu è aperto restano visibili solo gli elementi utili */
+body.playing.workshop-open {
+  cursor: default;
+}
+
+body.workshop-open #hud {
+  display: none !important;
+}
+
+@media (max-height: 520px) {
+  #workshop-hud .ws-panel {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .ws-kicker {
+    display: none;
+  }
+
+  #ws-vehicle {
+    font-size: 15px;
+  }
+
+  #ws-money {
+    font-size: 14px;
+    padding: 3px 8px;
+  }
+
+  #ws-stats {
+    margin: 4px 0;
+    font-size: 10px;
+  }
+
+  .ws-tabs button,
+  .ws-footer button {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  #ws-body {
+    margin: 6px 0;
+  }
+
+  #ws-message {
+    margin-bottom: 4px;
+  }
+}

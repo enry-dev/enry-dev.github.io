@@ -1,0 +1,218 @@
+﻿<!DOCTYPE html>
+<html lang="it">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>StarCity</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/workshop.css">
+  <link rel="icon" type="image/png" href="images/favicon/favicon-96x96.png?v=6.0" sizes="96x96" />
+  <link rel="icon" type="image/svg+xml" href="images/favicon/favicon.svg?v=6.0" />
+  <link rel="shortcut icon" href="images/favicon/favicon.ico?v=6.0" />
+  <link rel="apple-touch-icon" sizes="180x180" href="images/favicon/apple-touch-icon.png?v=6.0" />
+  <meta name="apple-mobile-web-app-title" content="StarCity" />
+  <link rel="manifest" href="images/favicon/site.webmanifest?v=6.0" />
+</head>
+
+<body>
+
+  <div id="game-container"></div>
+
+  <div id="orientation-overlay" aria-label="Ruota il telefono">
+    <div class="orientation-mark">↔</div>
+    <h1>RUOTA IL TELEFONO</h1>
+    <p>Star City funziona in modalità orizzontale.</p>
+  </div>
+
+  <div id="start-overlay">
+    <div class="start-grid"></div>
+    <div class="start-noise"></div>
+    <main class="start-shell">
+      <section class="start-hero">
+        <div class="brand-lockup">
+          <img class="brand-logo" src="images/starcity.png" alt="Star City">
+        </div>
+        <div class="start-copy">
+          <button id="start-btn"><span>▶</span> INIZIA A GIOCARE</button>
+          <div id="start-loading" class="start-loading" role="status" aria-live="polite" hidden>
+            <div class="start-loading-title">AVVIO DEL GIOCO</div>
+            <div id="start-progress-track" class="start-progress-track" role="progressbar" aria-label="Caricamento del gioco" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="start-progress-fill" class="start-progress-fill"></div>
+            </div>
+            <div id="start-loading-status" class="start-loading-status">Preparazione...</div>
+          </div>
+          <div id="desktop-only-note">TASTIERA, MOUSE O CONTROLLI TOUCH</div>
+          <div id="loading-note">© 2026 EnryDev. Tutti i diritti riservati.</div>
+        </div>
+      </section>
+    </main>
+    <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
+  </div>
+
+  <div id="busted-overlay">
+    <h2 id="busted-title">BUSTED</h2>
+    <div style="opacity:0.8;margin-top:8px;">Hai perso metà dei tuoi contanti...</div>
+  </div>
+
+  <div id="pause-overlay" aria-label="Menu pausa">
+    <div class="pause-panel">
+      <div class="pause-kicker">STAR CITY // SYSTEM PAUSED</div>
+      <h2>PAUSA</h2>
+      <p>Il gioco e stato fermato.</p>
+      <div class="pause-quality">
+        <label for="graphics-quality-select">QUALITÀ GRAFICA</label>
+        <select id="graphics-quality-select" aria-label="Qualità grafica">
+          <option value="low">BASSA</option>
+          <option value="medium">MEDIA</option>
+          <option value="high">ALTA (ORIGINALE)</option>
+        </select>
+      </div>
+      <div class="pause-sensitivity">
+        <label for="touch-sensitivity-range">SENSIBILITÀ MOVIMENTO</label>
+        <div class="sensitivity-row">
+          <input id="touch-sensitivity-range" type="range" min="0.5" max="1.8" step="0.05" value="1" aria-label="Sensibilità movimento">
+          <span id="touch-sensitivity-value">1.0x</span>
+        </div>
+      </div>
+      <div class="pause-actions">
+        <button id="resume-btn" type="button">RIPRENDI</button>
+        <button id="exit-btn" type="button">ESCI AL MENU</button>
+      </div>
+      <div class="pause-hint">Premi ESC per riprendere</div>
+    </div>
+    <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
+  </div>
+
+  <div id="hud" style="display:none;">
+    <div id="top-left" class="hud-panel">
+      <div class="bar-row"><span class="bar-label">❤</span>
+        <div class="bar-bg">
+          <div class="bar-fill" id="health-fill" style="width:100%;"></div>
+        </div>
+      </div>
+      <div id="car-status">
+        <div class="car-status-label">AUTO <span id="car-health-pct">100%</span></div>
+        <div class="bar-bg">
+          <div class="bar-fill" id="car-health-fill" style="width:100%;"></div>
+        </div>
+        <div class="car-max-speed">VELOCITA MAX <strong id="car-max-speed">272 KM/H</strong></div>
+      </div>
+      <div id="weapon-wrap" class="hud-panel"><span id="weapon-label">Pistola</span><span id="ammo-label">12 / 12</span></div>
+    </div>
+
+    <div id="top-right" class="hud-panel">
+      <div id="money">$ 0</div>
+      <div id="stars">★★★★★</div>
+      <div id="game-time">00:00</div>
+    </div>
+
+    <div id="mode-badge" class="hud-panel">A PIEDI</div>
+    <button id="pause-button" class="hud-panel" type="button" aria-label="Pausa il gioco">PAUSA</button>
+    <div id="mission-text"></div>
+    <div id="crosshair"></div>
+    <div id="lock-hint" class="hud-panel">Premi ESC per aprire il menu pausa e liberare il mouse</div>
+
+    <div id="minimap-wrap" class="hud-panel"><canvas id="minimap" width="170" height="170"></canvas></div>
+    <div id="speed-wrap" class="hud-panel" style="display:none;">
+      <div class="speed-gauge" aria-hidden="true"><div id="speed-gauge-fill"></div></div>
+      <div id="speed-val">0</div>
+      <div id="speed-unit">KM/H</div>
+    </div>
+    <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
+    <div id="debug-panel" aria-label="Informazioni debug" style="display:none;">
+      <div class="debug-title">DEBUG / LIVE</div>
+      <div id="debug-readout"></div>
+    </div>
+    <div id="toast"></div>
+    <div id="controls-hint">W/S/A/D muovi · SHIFT deriva in auto · C suona il clacson · 0 mano libera · Tasto sinistro spara/pugno · E entra/esci/trascina il civile · Mouse guarda · Tasto destro mira · 1-5 cambia arma</div>
+    <div id="inventory-bar" class="hud-panel" aria-label="Inventario">
+        <div class="inventory-slot" data-weapon="pistol" aria-label="Slot 1: Pistola">
+          <span class="inventory-number">1</span>
+          <img class="weapon-pixel" src="images/weapons/pistol.png" alt="" aria-hidden="true">
+        </div>
+        <div class="inventory-slot" data-weapon="smg" aria-label="Slot 2: Mitraglietta">
+          <span class="inventory-number">2</span>
+          <img class="weapon-pixel" src="images/weapons/smg.png" alt="" aria-hidden="true">
+        </div>
+        <div class="inventory-slot" data-weapon="rifle" aria-label="Slot 3: Fucile d'Assalto">
+          <span class="inventory-number">3</span>
+          <img class="weapon-pixel" src="images/weapons/rifle.png" alt="" aria-hidden="true">
+        </div>
+        <div class="inventory-slot" data-weapon="shotgun" aria-label="Slot 4: Fucile a Pompa">
+          <span class="inventory-number">4</span>
+          <img class="weapon-pixel" src="images/weapons/shotgun.png" alt="" aria-hidden="true">
+        </div>
+        <div class="inventory-slot" data-weapon="dynamite" aria-label="Slot 5: Dinamite">
+          <span class="inventory-number">5</span>
+          <img class="weapon-pixel" src="images/weapons/dynamite.png" alt="" aria-hidden="true">
+        </div>
+    </div>
+    <div id="command-console" class="hud-panel" aria-label="Console comandi">
+      <div class="console-label">CONSOLE</div>
+      <div class="console-input-row">
+        <span class="console-prompt">&gt;</span>
+        <input id="command-input" type="text" autocomplete="off" spellcheck="false" placeholder="scrivi un comando..." aria-label="Comando del gioco">
+      </div>
+    </div>
+    <div id="scope-vignette"></div>
+    <div id="mobile-controls" aria-label="Controlli touch">
+      <div id="mobile-stick" class="mobile-stick" aria-label="Movimento"><div class="mobile-stick-knob"></div></div>
+      <div class="mobile-actions mobile-actions-left">
+        <button class="touch-button touch-small" data-touch-key="shift" type="button">CORSA</button>
+        <button class="touch-button touch-small" data-touch-action="interact" type="button">E</button>
+      </div>
+      <div class="mobile-actions mobile-actions-right">
+        <button class="touch-button touch-small" data-touch-action="weapon-prev" type="button">ARMA -</button>
+        <button class="touch-button touch-small" data-touch-action="weapon-next" type="button">ARMA +</button>
+        <button class="touch-button touch-small" data-touch-action="reload" type="button">R</button>
+        <button class="touch-button touch-small" data-touch-key=" " type="button">FRENO</button>
+        <button class="touch-button touch-aim" data-touch-action="aim" type="button">MIRA</button>
+        <button class="touch-button touch-fire" data-touch-action="fire" type="button">FUOCO</button>
+      </div>
+    </div>
+  </div>
+
+  <button id="workshop-prompt" type="button">APRI OFFICINA (M)</button>
+  <div id="workshop-hud" aria-label="Officina">
+    <aside class="ws-panel">
+      <div class="ws-header">
+        <div>
+          <div class="ws-kicker">STAR GARAGE // OFFICINA</div>
+          <h2 id="ws-vehicle">Veicolo</h2>
+        </div>
+        <div id="ws-money">$ 0</div>
+      </div>
+      <div id="ws-stats"></div>
+      <nav class="ws-tabs">
+        <button type="button" data-tab="paint">VERNICE</button>
+        <button type="button" data-tab="performance">MECCANICA</button>
+        <button type="button" data-tab="style">ESTETICA</button>
+      </nav>
+      <div id="ws-body"></div>
+      <div id="ws-message" aria-live="polite"></div>
+      <div class="ws-footer">
+        <button id="ws-repair" type="button" data-action="repair">RIPARA</button>
+        <button id="ws-exit" type="button">ESCI (ESC)</button>
+      </div>
+    </aside>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/input-camera.js"></script>
+  <script src="js/world.js"></script>
+  <script src="js/workshop.js"></script>
+  <script src="js/vehicles.js"></script>
+  <script src="js/actors.js"></script>
+  <script src="js/police-models.js"></script>
+  <script src="js/police.js"></script>
+  <script src="js/combat.js"></script>
+  <script src="js/physics.js"></script>
+  <script src="js/init.js"></script>
+  <script src="js/main.js"></script>
+  <script src="js/trailer.js"></script>
+</body>
+
+</html>

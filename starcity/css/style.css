@@ -12,6 +12,7 @@
       padding: 0;
       overflow: hidden;
       background: #000;
+      cursor: default;
       font-family: 'Segoe UI', Arial, sans-serif;
       width: 100vw;
       height: 100vh;
@@ -133,6 +134,11 @@
     .star-on {
       color: var(--neon-yellow);
       text-shadow: 0 0 6px var(--neon-yellow);
+    }
+
+    .star-on.star-extreme {
+      color: #ff3030;
+      text-shadow: 0 0 8px #ff3030;
     }
 
     .star-off {
@@ -735,6 +741,43 @@
       color: rgba(244, 245, 240, 0.38);
       font-size: 10px;
       line-height: 1.5;
+    }
+
+    .start-loading {
+      width: min(340px, 86vw);
+      margin: 24px auto 0;
+      text-align: left;
+      color: #fff;
+    }
+
+    .start-loading[hidden] {
+      display: none !important;
+    }
+
+    .start-loading-title {
+      margin-bottom: 9px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 1.5px;
+    }
+
+    .start-progress-track {
+      height: 5px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.2);
+    }
+
+    .start-progress-fill {
+      width: 0;
+      height: 100%;
+      background: #fff;
+      transition: width 0.25s ease;
+    }
+
+    .start-loading-status {
+      margin-top: 8px;
+      color: rgba(244, 245, 240, 0.62);
+      font-size: 10px;
     }
 
     #desktop-only-note {
@@ -1651,4 +1694,9 @@
       font-size: 48px;
       letter-spacing: 4px;
       margin: 0;
+    }
+
+    /* qualità bassa: niente sfocatura dietro i pannelli, costosa sopra il 3D */
+    body.quality-low .hud-panel {
+      backdrop-filter: none;
     }

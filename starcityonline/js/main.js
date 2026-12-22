@@ -56,7 +56,8 @@ function getDisplayedSpeedKmh(speedValue, vehicleType) {
 
 function getVehicleDisplayMaxKmh(vehicle) {
   // include il motore potenziato comprato in officina
-  return Math.round(getVehicleStockMaxKmh(vehicle) * Workshop.getPerformance(vehicle).speed);
+  // senza il boost temporaneo del nitro
+  return Math.round(getVehicleStockMaxKmh(vehicle) * Workshop.getPerformance(vehicle, false).speed);
 }
 
 function getVehicleStockMaxKmh(vehicle) {
@@ -110,6 +111,7 @@ function updateCar(dt) {
     : maxBaseSpeed) * dmgFactor * perf.speed;
   const reverseMax = reverseBase * dmgFactor;
   const brakeForce = baseBrakeForce * perf.brake;
+  car.userData.maxSpeedNow = maxSpeed; // usata dall'officina: l'impennata richiede la velocità massima
 
   if (keys['w']) carSpeed += accel * touchMoveIntensity * dt;
   else if (keys['s']) carSpeed -= brakeForce * touchMoveIntensity * dt;
@@ -127,7 +129,9 @@ function updateCar(dt) {
     (keys['s'] && !keys['w']) || (!isFlying && keys[' '])
   );
 
-  carSpeed = Math.max(reverseMax, Math.min(maxSpeed, carSpeed));
+  // dopo il nitro la velocità in eccesso cala gradualmente invece di tagliarsi di colpo
+  if (perf.coast && carSpeed > maxSpeed) carSpeed = Math.max(maxSpeed, carSpeed - (22 + accel) * dt);
+  else carSpeed = Math.max(reverseMax, Math.min(maxSpeed, carSpeed));
 
   const speedFactor = Math.min(1, Math.abs(carSpeed) / 8);
   if (keys['a']) car.rotation.y += turnRate * perf.turn * dt * speedFactor;
@@ -569,7 +573,7 @@ function updateCamera(dt) {
   camera.lookAt(cameraLookAtScratch);
 
   // zoom centrale quando si mira: riduce il campo visivo (effetto mirino/binocolo)
-  const targetFov = aiming ? 32 : 65;
+  const targetFov = aiming ? 32 : 65 + Workshop.getFovBoost(); // il nitro allarga il campo visivo
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 9);
   camera.updateProjectionMatrix();
 }
@@ -913,13 +917,23 @@ function drawMinimap() {
     ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
   });
 
-  // civili a bordo dei veicoli
-  ctx.fillStyle = '#f2a65a';
-  worldVehicles.forEach(vehicle => {
-    if (!vehicle.userData.hasDriver || vehicle.userData.driverMesh === player) return;
-    const [x, y] = toMap(vehicle.position.x, vehicle.position.z);
-    ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill();
-  });
+  const multiplayer = window.StarCityMultiplayer;
+  if (multiplayer?.isActive()) {
+    // Multiplayer: sulla minimappa compaiono solo puntini bianchi per gli altri giocatori.
+    ctx.fillStyle = '#ffffff';
+    multiplayer.getPlayers().forEach(playerPosition => {
+      const [x, y] = toMap(playerPosition.x, playerPosition.z);
+      ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill();
+    });
+  } else {
+    // Fuori dal multiplayer mostrano i civili a bordo dei veicoli.
+    ctx.fillStyle = '#f2a65a';
+    worldVehicles.forEach(vehicle => {
+      if (!vehicle.userData.hasDriver || vehicle.userData.driverMesh === player) return;
+      const [x, y] = toMap(vehicle.position.x, vehicle.position.z);
+      ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill();
+    });
+  }
 
   // player
   const heading = mode === 'car' ? car.rotation.y : player.rotation.y;
@@ -1040,6 +1054,7 @@ function animate() {
     updateHUD();
     drawMinimap();
   }
+  if (window.StarCityMods) StarCityMods.update(dt);
   checkBusted();
 
   renderer.render(scene, camera);
@@ -1060,6 +1075,7 @@ function syncPauseButton() {
 function togglePause(forceState) {
   if (!running) return;
   paused = typeof forceState === 'boolean' ? forceState : !paused;
+  if (window.StarCityMods) StarCityMods.onPause(paused);
   const overlay = document.getElementById('pause-overlay');
   overlay.classList.toggle('visible', paused);
   document.body.classList.toggle('paused', paused);
@@ -1152,6 +1168,7 @@ function startGame(showLoading = true) {
   const finishStart = () => {
     running = true;
     paused = false;
+    if (window.StarCityMods) StarCityMods.onStart();
     startAnimationLoop();
     setTimeout(() => {
       document.getElementById('controls-hint').classList.add('is-hidden');

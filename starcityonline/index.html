@@ -7,6 +7,7 @@
   <title>StarCity</title>
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/workshop.css">
+  <link rel="stylesheet" href="css/mods.css">
   <link rel="icon" type="image/png" href="images/favicon/favicon-96x96.png?v=6.0" sizes="96x96" />
   <link rel="icon" type="image/svg+xml" href="images/favicon/favicon.svg?v=6.0" />
   <link rel="shortcut icon" href="images/favicon/favicon.ico?v=6.0" />
@@ -35,6 +36,7 @@
         </div>
         <div class="start-copy">
           <button id="start-btn"><span>▶</span> INIZIA A GIOCARE</button>
+          <button id="mp-open" type="button"><span>⏩︎</span> MULTIPLAYER</button>
           <div id="start-loading" class="start-loading" role="status" aria-live="polite" hidden>
             <div class="start-loading-title">AVVIO DEL GIOCO</div>
             <div id="start-progress-track" class="start-progress-track" role="progressbar" aria-label="Caricamento del gioco" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -48,6 +50,32 @@
       </section>
     </main>
     <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
+  </div>
+
+  <div id="mods-overlay" role="dialog" aria-modal="true" aria-labelledby="mods-title">
+    <div class="mods-panel">
+      <div class="mods-header">
+        <div>
+          <div class="mods-kicker">STAR CITY // MOD LOADER</div>
+          <h2 id="mods-title">MENU MOD</h2>
+        </div>
+        <button id="mods-close-btn" type="button" aria-label="Chiudi menu mod">✕</button>
+      </div>
+      <div class="mods-body">
+        <div id="mods-drop">
+          <div>Trascina qui un file <b>.js</b> oppure selezionalo</div>
+          <button id="mods-load-btn" type="button">CARICA MOD (.JS)</button>
+          <input id="mods-file" type="file" accept=".js,text/javascript,application/javascript" multiple hidden>
+        </div>
+        <div id="mods-message" class="mods-message" role="status" aria-live="polite"></div>
+        <div class="mods-section-title"><span>MOD INTEGRATE</span><strong id="mods-count">0</strong></div>
+        <div id="mods-list"></div>
+      </div>
+      <div class="mods-footer">
+        Ogni mod deve avere nome, descrizione, versione e autore. Le mod restano salvate nel browser.<br>
+        <b>ATTENZIONE:</b> una mod è codice che gira nel gioco: installa solo mod di cui ti fidi. Premi M o ESC per chiudere.
+      </div>
+    </div>
   </div>
 
   <div id="busted-overlay">
@@ -85,6 +113,7 @@
   </div>
 
   <div id="hud" style="display:none;">
+    <div id="mp-hud" class="hud-panel"></div>
     <div id="top-left" class="hud-panel">
       <div class="bar-row"><span class="bar-label">❤</span>
         <div class="bar-bg">
@@ -118,6 +147,14 @@
       <div class="speed-gauge" aria-hidden="true"><div id="speed-gauge-fill"></div></div>
       <div id="speed-val">0</div>
       <div id="speed-unit">KM/H</div>
+      <div id="nitro-wrap" style="display:none;">
+        <div class="nitro-bar"><div id="nitro-fill"></div></div>
+        <div class="nitro-label">NITRO · W W</div>
+      </div>
+      <div id="wheelie-wrap" style="display:none;">
+        <div class="nitro-bar"><div id="wheelie-fill"></div></div>
+        <div class="nitro-label">IMPENNATA · Q</div>
+      </div>
     </div>
     <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
     <div id="debug-panel" aria-label="Informazioni debug" style="display:none;">
@@ -125,7 +162,7 @@
       <div id="debug-readout"></div>
     </div>
     <div id="toast"></div>
-    <div id="controls-hint">W/S/A/D muovi · SHIFT deriva in auto · C suona il clacson · 0 mano libera · Tasto sinistro spara/pugno · E entra/esci/trascina il civile · Mouse guarda · Tasto destro mira · 1-5 cambia arma</div>
+    <div id="controls-hint">W/S/A/D muovi · SHIFT deriva in auto · C suona il clacson · Q impenna (moto, a velocità max) · W W nitro · 0 mano libera · Tasto sinistro spara/pugno · E entra/esci/trascina il civile · Mouse guarda · Tasto destro mira · 1-5 cambia arma</div>
     <div id="inventory-bar" class="hud-panel" aria-label="Inventario">
         <div class="inventory-slot" data-weapon="pistol" aria-label="Slot 1: Pistola">
           <span class="inventory-number">1</span>
@@ -161,6 +198,8 @@
       <div class="mobile-actions mobile-actions-left">
         <button class="touch-button touch-small" data-touch-key="shift" type="button">CORSA</button>
         <button class="touch-button touch-small" data-touch-action="interact" type="button">E</button>
+        <button id="nitro-touch" class="touch-button touch-small" type="button" style="display:none;">NITRO</button>
+        <button id="wheelie-touch" class="touch-button touch-small" type="button" style="display:none;">IMPENNA</button>
       </div>
       <div class="mobile-actions mobile-actions-right">
         <button class="touch-button touch-small" data-touch-action="weapon-prev" type="button">ARMA -</button>
@@ -188,6 +227,7 @@
         <button type="button" data-tab="paint">VERNICE</button>
         <button type="button" data-tab="performance">MECCANICA</button>
         <button type="button" data-tab="style">ESTETICA</button>
+        <button type="button" data-tab="body">CARROZZ.</button>
       </nav>
       <div id="ws-body"></div>
       <div id="ws-message" aria-live="polite"></div>
@@ -196,6 +236,19 @@
         <button id="ws-exit" type="button">ESCI (ESC)</button>
       </div>
     </aside>
+  </div>
+
+  <div id="mp-panel">
+    <b>MULTIPLAYER</b><p id="mp-status">Crea una partita o entra con un codice.</p>
+    <input id="mp-name" type="text" maxlength="16" placeholder="IL TUO NOME">
+    <div id="mp-new">
+      <button id="mp-host" type="button" class="mp-wide mp-main">CREA PARTITA</button>
+      <label><input id="mp-pvp" type="checkbox" checked> I giocatori possono ferirsi</label>
+    </div>
+    <div class="mp-row"><input id="mp-in" maxlength="5" placeholder="CODICE"><button id="mp-ok" type="button">ENTRA</button></div>
+    <button id="mp-play" type="button" class="mp-wide mp-main" hidden>▶ INIZIA A GIOCARE</button>
+    <button id="mp-copy" type="button" class="mp-wide" hidden>COPIA LINK DI INVITO</button>
+    <button id="mp-close" type="button" class="mp-wide">CHIUDI</button>
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -210,8 +263,11 @@
   <script src="js/police.js"></script>
   <script src="js/combat.js"></script>
   <script src="js/physics.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="js/multiplayer.js"></script>
   <script src="js/init.js"></script>
   <script src="js/main.js"></script>
+  <script src="js/mods.js"></script>
   <script src="js/trailer.js"></script>
 </body>
 

@@ -143,9 +143,10 @@ const WEAPONS = {
   smg: {name: 'Mitraglietta', auto: true, magazine: 30, reloadTime: 1.25, fireDelay: 0.09, spread: 0.028, pellets: 1, range: 70, pedWanted: 2, copWanted: 1, crosshair: 'smg'},
   rifle: {name: 'Fucile d\'Assalto', auto: true, magazine: 24, reloadTime: 1.35, fireDelay: 0.13, spread: 0.015, pellets: 1, range: 140, pedWanted: 2, copWanted: 1, crosshair: 'rifle'},
   shotgun: {name: 'Fucile a Pompa', auto: false, magazine: 6, reloadTime: 1.1, fireDelay: 0.75, spread: 0.11, pellets: 7, range: 30, pedWanted: 3, copWanted: 2, crosshair: 'shotgun'},
-  dynamite: {name: 'Dinamite', auto: false, magazine: 1, reloadTime: 1.2, fireDelay: 0.8, explosive: true, crosshair: 'pistol'}
+  dynamite: {name: 'Dinamite', auto: false, magazine: 1, reloadTime: 1.2, fireDelay: 0.8, explosive: true, crosshair: 'pistol'},
+  unarmed: {name: 'Mano libera', auto: false, magazine: 0, fireDelay: 0.45, crosshair: 'unarmed'}
 };
-const WEAPON_ORDER = ['pistol', 'smg', 'rifle', 'shotgun', 'dynamite'];
+const WEAPON_ORDER = ['pistol', 'smg', 'rifle', 'shotgun', 'dynamite', 'unarmed'];
 let currentWeapon = 'pistol';
 const ammo = Object.fromEntries(WEAPON_ORDER.map(key => [key, WEAPONS[key].magazine]));
 let isReloading = false;
@@ -172,6 +173,7 @@ const state = {
   armor: 0,
   money: 500,
   wanted: 0,
+  permanentWanted: false,
 };
 
 const PLAYER_HOME = new THREE.Vector3(-CITY_HALF + BLOCK_SIZE / 2, 0, -CITY_HALF + BLOCK_SIZE / 2 + 22);
@@ -197,6 +199,7 @@ function playWeaponSwitchSound() { GameAudio.playWeaponSwitchSound(); }
 function playCoinPickupSound() { GameAudio.playCoinPickupSound(); }
 function playVehicleEnterSound() { GameAudio.playVehicleEnterSound(); }
 function playVehicleExitSound() { GameAudio.playVehicleExitSound(); }
+function playVehicleHorn(position) { GameAudio.playVehicleHorn(position); }
 const vehicleAudioForward = new THREE.Vector3();
 function updateVehicleEngine() {
   const listenerPosition = camera ? camera.position : mode === 'car' ? car.position : player.position;

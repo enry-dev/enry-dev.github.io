@@ -213,6 +213,7 @@ function executeConsoleCommand(command) {
     return;
   }
 
+  if (window.StarCityMods && StarCityMods.runCommand(command)) return;
   showToast('Comando non riconosciuto');
 }
 
@@ -421,6 +422,7 @@ function init() {
     }
     if (key === ' ' && running && mode === 'foot') e.preventDefault();
     keys[key] = true;
+    Workshop.onKeyDown(e); // doppio tocco su W = nitro
     if (e.repeat && key === 'e') return; // tenere premuto E non fa entrare/uscire a raffica
     handleKeyDown(e);
   });

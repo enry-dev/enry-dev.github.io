@@ -3,6 +3,7 @@
 function setupMouseLook() {
   const canvas = renderer.domElement;
   let hadPointerLock = false;
+  let pointerLockPending = false;
 
   // FIX #1: il contextmenu va bloccato su document, non solo sul canvas.
   // Overlay come #crosshair e #scope-vignette stanno sopra il canvas al
@@ -13,6 +14,7 @@ function setupMouseLook() {
 
   document.addEventListener('pointerlockchange', () => {
     pointerLocked = (document.pointerLockElement === canvas);
+    pointerLockPending = false;
     document.getElementById('lock-hint').style.display = pointerLocked ? 'none' : 'block';
     if (!pointerLocked) {
       aiming = false;
@@ -23,7 +25,7 @@ function setupMouseLook() {
     }
     // FIX #2: rimossa la riga morta "hadPointerLock = false" (veniva
     // comunque sovrascritta due righe sotto con lo stesso valore).
-    if (hadPointerLock && !pointerLocked && running && !paused) {
+    if (hadPointerLock && !pointerLocked && running && !paused && !Workshop.isOpen()) {
       togglePause(true);
     }
     hadPointerLock = pointerLocked;
@@ -45,7 +47,7 @@ function setupMouseLook() {
   });
 
   document.addEventListener('wheel', e => {
-    if (!running || paused || e.target.closest('#command-console')) return;
+    if (!running || paused || Workshop.isOpen() || e.target.closest('#command-console')) return;
     e.preventDefault();
     const currentIndex = WEAPON_ORDER.indexOf(currentWeapon);
     const direction = e.deltaY > 0 ? 1 : -1;
@@ -54,12 +56,25 @@ function setupMouseLook() {
   }, {passive: false});
 
   document.addEventListener('mousedown', e => {
-    if (!running) return;
-    if (e.target.closest('#pause-overlay')) return;
+    if (!running || Workshop.isOpen()) return;
+    if (e.target.closest('#pause-overlay, #workshop-prompt')) return;
     if (e.button !== 0 && e.button !== 2) return;
 
     if (document.pointerLockElement !== canvas) {
-      canvas.requestPointerLock(); // il primo click (destro o sinistro) attiva solo il mouse look
+      if (pointerLockPending) return;
+      const request = canvas.requestPointerLock(); // il primo click attiva solo il mouse look
+      if (request && typeof request.then === 'function') {
+        pointerLockPending = true;
+        request.then(
+          () => {pointerLockPending = false;},
+          error => {
+            pointerLockPending = false;
+            if (!error || error.name !== 'SecurityError') {
+              console.warn('Impossibile attivare il mouse look.', error);
+            }
+          }
+        );
+      }
       return;
     }
 
@@ -385,7 +400,8 @@ const CROSSHAIRS = {
     <div class="ch-dot"></div>`,
   shotgun: `
     <div class="ch-circle"></div>
-    <div class="ch-dot" style="width:5px;height:5px;left:13.5px;top:13.5px;"></div>`
+    <div class="ch-dot" style="width:5px;height:5px;left:13.5px;top:13.5px;"></div>`,
+  unarmed: `<div class="ch-dot"></div>`
 };
 
 function updateCrosshairShape(weaponKey) {
@@ -395,6 +411,10 @@ function updateCrosshairShape(weaponKey) {
 
 function switchWeapon(key) {
   if (WEAPONS[key]) {
+    if (key !== currentWeapon && isReloading) {   // cambiare arma annulla la ricarica
+      reloadToken++;
+      isReloading = false;
+    }
     currentWeapon = key;
     playWeaponSwitchSound();
     document.getElementById('weapon-label').textContent = WEAPONS[key].name;
@@ -416,7 +436,9 @@ function updateAmmoHUD() {
   const weapon = WEAPONS[currentWeapon];
   const label = document.getElementById('ammo-label');
   if (!label || !weapon) return;
-  label.textContent = isReloading ? 'RICARICA...' : `${ammo[currentWeapon]} / ${weapon.magazine}`;
+  label.textContent = currentWeapon === 'unarmed'
+    ? 'PUGNI'
+    : isReloading ? 'RICARICA...' : `${ammo[currentWeapon]} / ${weapon.magazine}`;
 }
 
 function updatePlayerVisibility() {
@@ -426,7 +448,8 @@ function updatePlayerVisibility() {
 function onResize() {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  applyGraphicsQuality(); // aggiorna dimensioni e risoluzione (anche cambiando monitor)
+  if (running && paused) renderer.render(scene, camera);
 }
 
 // ---------------------------------------------------------------------

@@ -1,5 +1,5 @@
 // =====================================================================
-// VEICOLI v3  (auto, camion, MOTO)
+// VEICOLI v3  (auto, camion, MOTO)  +  TRAFFICO v4
 // ---------------------------------------------------------------------
 // Novita':
 //  - 4 tipi di auto (sedan, hatch, suv, supercar) + camion, con abitacolo
@@ -13,10 +13,22 @@
 //  - portiere con molla (apertura/chiusura morbida)
 //  - sistema di danni a vita (health): carrozzeria che si annerisce,
 //    fumo, scintille, fuoco, esplosione e relitto carbonizzato
-//  - traffico piu' intelligente: accelera/frena, rallenta in curva,
-//    frena davanti a veicoli e pedoni, esce dagli incastri in retro,
-//    va in panico (panicVehicle)
 //  - luci dei freni e fari accendibili (setVehicleHeadlights / Brake)
+//
+// TRAFFICO v4 (sezione "TRAFFICO" + helper prima di buildVehicleOfType):
+//  - rete a incroci: ogni veicolo percorre la griglia stradale scegliendo
+//    ad ogni incrocio se andare dritto, a sinistra o a destra
+//  - corsie: si guida sulla destra, quindi niente piu' frontali nella
+//    stessa linea (prima le due direzioni usavano il centro strada)
+//  - precedenze agli incroci: un solo "gruppo" di veicoli (stessa
+//    direzione) alla volta; gli altri si fermano alla linea di stop;
+//    non si entra in un incrocio se l'uscita e' occupata
+//  - distanza di sicurezza e frenata progressiva (si adatta alla
+//    velocita' del veicolo che precede, tiene conto della lunghezza)
+//  - risoluzione degli incastri: chi ha meno priorita' fa retromarcia,
+//    sorpasso di ostacoli fermi (auto rubate, relitti, pedoni, giocatore),
+//    ridotta area di collisione se bloccati a lungo e, in ultima istanza,
+//    ricollocamento del veicolo lontano dal giocatore
 //
 // NOTA: le funzioni del giocatore a piedi (buildPlayer,
 // createPlayerWeaponMesh, updatePlayerWeaponMesh) NON sono in questo file:
@@ -278,6 +290,7 @@ function addVehicleBeam(vehicle, position, power = 0, aim = [0, 0.1, 18]) {
   const beam = new THREE.SpotLight(0xfff0c2, power, 26, Math.PI / 4, 0.85, 1.3);
   beam.position.set(position[0], position[1], position[2]);
   beam.castShadow = false;
+  beam.visible = false; // la accende updateHeadlights solo se serve
   const target = new THREE.Object3D();
   target.position.set(aim[0], aim[1], aim[2]);
   vehicle.add(beam, target);
@@ -291,7 +304,10 @@ function addVehicleHeadlights(vehicle) {
   const bulbMaterial = new THREE.MeshBasicMaterial({color: 0xfff7cc});
   vehicle.userData.headlightBulbs = [];
   [[-0.7, 0.75, 2.15], [0.7, 0.75, 2.15]].forEach(p => {
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), bulbMaterial.clone());
+    const geometry = addVehicleHeadlights.geometry ||
+      (addVehicleHeadlights.geometry = new THREE.SphereGeometry(0.15, 8, 8));
+    const bulb = new THREE.Mesh(geometry, bulbMaterial.clone());
+    (vehicle.userData.ownedMaterials || (vehicle.userData.ownedMaterials = [])).push(bulb.material);
     bulb.position.set(p[0], p[1], p[2]);
     vehicle.add(bulb);
     vehicle.userData.headlightBulbs.push(bulb);
@@ -1456,7 +1472,7 @@ function breakVehicle(vehicle) {
     aiming = false;
     mouseHeld = false;
     mode = 'foot';
-    player.position.set(vehicle.position.x + 3.2, 0, vehicle.position.z);
+    placePlayerBesideVehicle(vehicle, 3.2);
     updatePlayerVisibility();
     document.getElementById('mode-badge').textContent = 'A PIEDI';
     showToast('AUTO DISTRUTTA: non e piu utilizzabile');
@@ -1762,6 +1778,7 @@ function buildClosedTruck(colorHex) {
 
 function buildCar() {
   car = buildVehicle(0xdd2b2b);
+  car.userData.isPlayerOwned = true;
   const spawn = findSafeVehiclePosition(car, attempt => {
     const angle = attempt * 0.7;
     const distance = attempt === 0 ? 0 : 4 + Math.floor(attempt / 8) * 2;
@@ -1818,12 +1835,311 @@ function randomParkingSpot() {
   }
 }
 
-function randomTrafficWaypoint(vehicle) {
-  const roadCenter = getTrafficRoadCenter(vehicle);
-  const alongRoad = (Math.random() - 0.5) * BLOCKS * BLOCK_SIZE * 0.86;
-  const verticalRoad = vehicle.userData.trafficAxis === 'vertical';
+// ---------------------------------------------------------------------
+// TRAFFICO v4 - helper: rete a incroci, corsie, precedenze
+// ---------------------------------------------------------------------
+// La citta' e' una griglia di strade con incroci agli indici (i, j) in 0..BLOCKS.
+// Ogni veicolo ha un "nodo target" (tI, tJ) = prossimo incrocio e una
+// direzione di marcia (hx, hz) in {-1,0,1}. Ad ogni segmento sceglie in anticipo
+// cosa fare all'incrocio (dritto / sinistra / destra) e genera i waypoint:
+//   dritto: [uscita incrocio]
+//   curva : [ingresso incrocio (turn=1), uscita nella nuova strada (turn=2)]
+// Si guida sulla destra: la corsia e' spostata di "laneOffset" dal centro strada.
+const TRAFFIC_LANE_FRACTION = 0.24;   // corsia = ROAD_WIDTH * 0.24 dal centro
+const trafficNodes = new Map();       // incrocio -> {members, hkey, waitSince}
 
-  return verticalRoad ? {x: roadCenter, z: alongRoad} : {x: alongRoad, z: roadCenter};
+function trafficNodeCoord(index) {
+  return -CITY_HALF + index * BLOCK_SIZE;
+}
+
+function trafficRoadIndex(coordinate) {
+  return Math.max(0, Math.min(BLOCKS, Math.round((coordinate + CITY_HALF) / BLOCK_SIZE)));
+}
+
+function trafficLaneOffset(vehicle) {
+  const u = vehicle.userData;
+  if (!Number.isFinite(u.laneOffset)) {
+    const {halfWidth} = getVehicleCollisionSize(vehicle);
+    u.laneOffset = Math.max(0.6, Math.min(ROAD_WIDTH * TRAFFIC_LANE_FRACTION, ROAD_WIDTH / 2 - halfWidth - 0.4));
+  }
+  return u.laneOffset;
+}
+
+// Imposta rotta iniziale in base a posizione e orientamento attuali
+function initTrafficRoute(vehicle) {
+  const u = vehicle.userData;
+  const sin = Math.sin(vehicle.rotation.y), cos = Math.cos(vehicle.rotation.y);
+  let hx = 0, hz = 0;
+  if (Math.abs(sin) > Math.abs(cos)) hx = Math.sign(sin) || 1;
+  else hz = Math.sign(cos) || 1;
+
+  const px = vehicle.position.x, pz = vehicle.position.z;
+  const nextIndex = (a, s) => s > 0
+    ? Math.floor((a + 2 + CITY_HALF) / BLOCK_SIZE) + 1
+    : Math.ceil((a - 2 + CITY_HALF) / BLOCK_SIZE) - 1;
+  let tI = 0, tJ = 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (hx) { tJ = trafficRoadIndex(pz); tI = nextIndex(px, hx); }
+    else { tI = trafficRoadIndex(px); tJ = nextIndex(pz, hz); }
+    if (tI >= 0 && tI <= BLOCKS && tJ >= 0 && tJ <= BLOCKS) break;
+    hx = -hx; hz = -hz;        // fine strada: si va dall'altra parte
+  }
+  u.hx = hx; u.hz = hz;
+  u.tI = Math.max(0, Math.min(BLOCKS, tI));
+  u.tJ = Math.max(0, Math.min(BLOCKS, tJ));
+  if (u.prio === undefined) u.prio = Math.random();   // chi ha priorita' bassa cede nei vicoli ciechi
+  u.stuck = 0;
+  u.stuckTotal = 0;
+  u.reverseTimer = 0;
+  u.overtakeObj = null;
+  releaseTrafficNode(vehicle);
+  planTrafficSegment(vehicle);
+}
+
+// Sceglie cosa fare al prossimo incrocio e costruisce i waypoint del segmento
+function planTrafficSegment(vehicle) {
+  const u = vehicle.userData;
+  const lane = trafficLaneOffset(vehicle);
+  const hx = u.hx, hz = u.hz;
+  const tx = trafficNodeCoord(u.tI), tz = trafficNodeCoord(u.tJ);
+  const half = ROAD_WIDTH / 2;
+  const valid = (dx, dz) => {
+    const i = u.tI + dx, j = u.tJ + dz;
+    return i >= 0 && i <= BLOCKS && j >= 0 && j <= BLOCKS;
+  };
+
+  const options = [];
+  [[hx, hz, 0.56], [hz, -hx, 0.22], [-hz, hx, 0.22]].forEach(([dx, dz, w]) => {
+    if (valid(dx, dz)) options.push({dx, dz, w});
+  });
+  if (!options.length) options.push({dx: -hx, dz: -hz, w: 1});
+  let r = Math.random() * options.reduce((sum, o) => sum + o.w, 0);
+  let pick = options[options.length - 1];
+  for (const o of options) {
+    r -= o.w;
+    if (r <= 0) { pick = o; break; }
+  }
+  u.h2x = pick.dx;
+  u.h2z = pick.dz;
+
+  const rx = -hz, rz = hx;                   // destra rispetto alla marcia
+  const wps = [];
+  if (pick.dx === hx && pick.dz === hz) {
+    wps.push({x: tx + hx * (half + 2) + rx * lane, z: tz + hz * (half + 2) + rz * lane});
+  } else {
+    const nrx = -pick.dz, nrz = pick.dx;     // destra rispetto alla nuova strada
+    wps.push({x: tx - hx * half + rx * lane, z: tz - hz * half + rz * lane, turn: 1});
+    wps.push({x: tx + pick.dx * (half + 2) + nrx * lane, z: tz + pick.dz * (half + 2) + nrz * lane, turn: 2});
+  }
+  u.wps = wps;
+  u.exitPt = wps[wps.length - 1];
+  u.waypoint = u.wps.shift();
+  u.trafficAxis = hx ? 'horizontal' : 'vertical';
+  u.trafficRoadCenter = hx ? tz : tx;
+}
+
+// Raggiunto il waypoint: passa al successivo oppure al segmento seguente
+function advanceTrafficRoute(vehicle) {
+  const u = vehicle.userData;
+  if (u.wps && u.wps.length) {
+    u.waypoint = u.wps.shift();
+    return;
+  }
+  releaseTrafficNode(vehicle);
+  u.hx = u.h2x; u.hz = u.h2z;
+  u.tI += u.hx; u.tJ += u.hz;
+  planTrafficSegment(vehicle);
+}
+
+function releaseTrafficNode(vehicle) {
+  const u = vehicle.userData;
+  if (u.heldNode === undefined) return;
+  const node = trafficNodes.get(u.heldNode);
+  if (node) {
+    node.members.delete(vehicle);
+    if (!node.members.size) { node.hkey = null; node.waitSince = null; }
+  }
+  u.heldNode = undefined;
+}
+
+function pruneTrafficNode(node, key, now) {
+  node.members.forEach((stamp, o) => {
+    const ou = o.userData;
+    if (!o.parent || ou.isWrecked || !ou.hasDriver || ou.heldNode !== key || now - stamp > 8) {
+      node.members.delete(o);
+      if (ou.heldNode === key) ou.heldNode = undefined;
+    }
+  });
+  if (!node.members.size) { node.hkey = null; node.waitSince = null; }
+}
+
+// Non si entra in un incrocio se l'uscita e' occupata da un veicolo fermo
+function trafficExitBlocked(vehicle, node) {
+  const p = vehicle.userData.exitPt;
+  if (!p) return false;
+  for (const o of worldVehicles) {
+    if (o === vehicle || node.members.has(o)) continue;
+    if (Math.abs(o.userData.currentSpeed || 0) > 3) continue;
+    if (Math.hypot(o.position.x - p.x, o.position.z - p.z) < 5) return true;
+  }
+  return false;
+}
+
+// Velocita' massima consentita dall'incrocio che il veicolo sta per impegnare.
+// Un solo "gruppo" (stessa direzione) per volta; gli altri si fermano alla linea di stop.
+function trafficIntersectionLimit(vehicle, now) {
+  const u = vehicle.userData;
+  if (now < (u.ignoreNodeUntil || 0) || !Number.isFinite(u.tI)) return Infinity;
+  const key = u.tI * 1000 + u.tJ;
+  const half = ROAD_WIDTH / 2 + 2.5;
+  const s = (trafficNodeCoord(u.tI) - vehicle.position.x) * u.hx +
+            (trafficNodeCoord(u.tJ) - vehicle.position.z) * u.hz;   // distanza dal centro incrocio
+  const speed = Math.abs(u.currentSpeed || 0);
+  const decel = (u.brakeRate || 28) * 0.55;
+
+  let node = trafficNodes.get(key);
+  if (u.heldNode === key) {
+    if (node && speed > 0.5) node.members.set(vehicle, now);   // rinnova il possesso finche' si muove
+    return Infinity;
+  }
+  if (u.heldNode !== undefined) releaseTrafficNode(vehicle);
+  if (s < -half) return Infinity;
+
+  const lookahead = half + 8 + speed * 0.4 + (speed * speed) / (2 * decel);
+  if (s > lookahead) return Infinity;
+
+  if (!node) {
+    node = {members: new Map(), hkey: null, waitSince: null};
+    trafficNodes.set(key, node);
+  }
+  pruneTrafficNode(node, key, now);
+
+  const hk = u.hx * 2 + u.hz;
+  // se qualcuno aspetta da piu' di 1.5 s, il gruppo corrente non accetta nuovi arrivati
+  const busy = node.members.size > 0 &&
+    (node.hkey !== hk || (node.waitSince !== null && now - node.waitSince > 1.5));
+  const claim = () => {
+    if (node.members.size === 0) { node.hkey = hk; node.waitSince = null; }
+    node.members.set(vehicle, now);
+    u.heldNode = key;
+    return Infinity;
+  };
+
+  if (s < half) return claim();                       // gia' dentro: non fermarti in mezzo all'incrocio
+  if (!busy) {
+    if (s > half + 6 + speed * 0.5) return Infinity;  // ancora lontano: nessun limite
+    if (!trafficExitBlocked(vehicle, node)) return claim();
+  } else if (node.waitSince === null) {
+    node.waitSince = now;
+  }
+
+  // da fermare prima della linea di stop
+  const me = getVehicleCollisionSize(vehicle);
+  const gap = s - (half + me.halfLength + 0.3);
+  return gap <= 0 ? 0 : Math.sqrt(2 * decel * gap);
+}
+
+// Ostacolo piu' vicino davanti (dir=1) o dietro (dir=-1) al veicolo.
+// Usa le dimensioni reali (anche camion/moto) e la velocita' dell'ostacolo.
+function scanTrafficObstacle(v, dir = 1) {
+  const u = v.userData;
+  const rot = v.rotation.y;
+  const fx = Math.sin(rot) * dir, fz = Math.cos(rot) * dir;
+  const me = getVehicleCollisionSize(v);
+  const center = getVehicleCollisionCenter(v);
+  const speed = Math.abs(u.currentSpeed || 0);
+  const brake = u.brakeRate || 28;
+  const reach = me.halfLength + 6 + speed * 0.7 + (speed * speed) / (brake * 1.2);
+  const halfW = me.halfWidth + 0.35;
+  const res = {dist: Infinity, speed: 0, obj: null};
+
+  const consider = (px, pz, extAlong, extLat, oSpeed, obj) => {
+    const rx = px - center.x, rz = pz - center.z;
+    const along = rx * fx + rz * fz;
+    if (along < 0.2) return;
+    const d = along - extAlong;
+    if (d > reach || d >= res.dist) return;
+    if (Math.abs(rx * fz - rz * fx) > halfW + extLat) return;
+    res.dist = d; res.speed = oSpeed; res.obj = obj;
+  };
+
+  for (const o of worldVehicles) {
+    if (o === v) continue;
+    const size = getVehicleCollisionSize(o);
+    const c = getVehicleCollisionCenter(o);
+    const phi = o.rotation.y - rot;
+    const ca = Math.abs(Math.cos(phi)), sa = Math.abs(Math.sin(phi));
+    const oSpeed = dir > 0 ? Math.max(0, (o.userData.currentSpeed || 0) * Math.cos(phi)) : 0;
+    consider(c.x, c.z, size.halfLength * ca + size.halfWidth * sa,
+      size.halfLength * sa + size.halfWidth * ca, oSpeed, o);
+  }
+  if (TRAFFIC_BRAKES_FOR_PEDESTRIANS) {
+    for (const p of pedestrians) {
+      if (p.alive) consider(p.mesh.position.x, p.mesh.position.z, 0.5, 0.5, 0, p.mesh);
+    }
+    if (mode === 'foot' && player) consider(player.position.x, player.position.z, 0.5, 0.5, 0, player);
+  }
+  return res;
+}
+
+// Sorpasso possibile? Nessun veicolo nella corsia opposta nei prossimi metri
+function trafficCanOvertake(vehicle, blockerObj) {
+  const lane = trafficLaneOffset(vehicle);
+  const fx = Math.sin(vehicle.rotation.y), fz = Math.cos(vehicle.rotation.y);
+  const lx = fz, lz = -fx;                              // sinistra
+  for (const o of worldVehicles) {
+    if (o === vehicle || o === blockerObj) continue;
+    const rx = o.position.x - vehicle.position.x, rz = o.position.z - vehicle.position.z;
+    const along = rx * fx + rz * fz;
+    if (along < -8 || along > 34) continue;
+    const left = rx * lx + rz * lz;
+    if (left > lane * 0.5 && left < lane * 3.5) return false;
+  }
+  return true;
+}
+
+// Punto casuale in corsia (per ricollocare veicoli bloccati)
+function randomTrafficLanePoint(vehicle) {
+  const lane = trafficLaneOffset(vehicle);
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  const c = trafficNodeCoord(Math.floor(Math.random() * (BLOCKS + 1)));
+  const along = (Math.random() - 0.5) * BLOCKS * BLOCK_SIZE * 0.85;
+  if (Math.random() < 0.5) return {x: c - dir * lane, z: along, rot: dir > 0 ? 0 : Math.PI};
+  return {x: along, z: c + dir * lane, rot: dir > 0 ? Math.PI / 2 : -Math.PI / 2};
+}
+
+// Ultima risorsa per un veicolo incastrato: rimettilo in strada (lontano dal giocatore)
+function relocateTrafficVehicle(vehicle) {
+  const u = vehicle.userData;
+  const spot = findSafeVehiclePosition(vehicle, () => {
+    let p = randomTrafficLanePoint(vehicle);
+    for (let t = 0; t < 12 && player; t++) {
+      if (Math.hypot(p.x - player.position.x, p.z - player.position.z) > 50) break;
+      p = randomTrafficLanePoint(vehicle);
+    }
+    return p;
+  }, 40);
+  if (!spot) { u.stuckTotal = 6; return false; }       // riprova tra un po'
+  releaseTrafficNode(vehicle);
+  vehicle.position.set(spot.x, 0, spot.z);
+  vehicle.rotation.y = spot.rot;
+  u.currentSpeed = 0;
+  u.tI = undefined;
+  u.waypoint = null;
+  u.obstacle = null;
+  u.stuck = 0;
+  u.stuckTotal = 0;
+  u.reverseTimer = 0;
+  u.overtakeObj = null;
+  u.panic = 0;
+  return true;
+}
+
+// Compatibilita': ritorna il waypoint corrente (crea la rotta se manca)
+function randomTrafficWaypoint(vehicle) {
+  const u = vehicle.userData;
+  if (!Number.isFinite(u.tI) || !u.waypoint) initTrafficRoute(vehicle);
+  return u.waypoint;
 }
 
 function getTrafficRoadCenter(vehicle) {
@@ -1844,14 +2160,21 @@ function keepTrafficVehicleOnRoad(vehicle) {
   const roadCenter = getTrafficRoadCenter(vehicle);
   const verticalRoad = u.trafficAxis === 'vertical';
   const {halfWidth, halfLength} = getVehicleCollisionSize(vehicle);
+  const center = getVehicleCollisionCenter(vehicle);
+  const along = verticalRoad ? center.z : center.x;
+  const across = verticalRoad ? center.x : center.z;
+
+  // dentro un incrocio (si sta curvando) la corsia non vincola
+  if (Math.abs(along - trafficNodeCoord(trafficRoadIndex(along))) < ROAD_WIDTH / 2 + 4) return;
+  // lontano da questa strada (appena ricollocato): non tirare
+  if (Math.abs(across - roadCenter) > ROAD_WIDTH) return;
+
   const sin = Math.abs(Math.sin(vehicle.rotation.y));
   const cos = Math.abs(Math.cos(vehicle.rotation.y));
   const halfAcross = verticalRoad
     ? halfWidth * cos + halfLength * sin
     : halfWidth * sin + halfLength * cos;
   const maxOffset = Math.max(0, ROAD_WIDTH / 2 - halfAcross);
-  const center = getVehicleCollisionCenter(vehicle);
-  const across = verticalRoad ? center.x : center.z;
   const constrained = Math.max(roadCenter - maxOffset, Math.min(roadCenter + maxOffset, across));
 
   if (verticalRoad) vehicle.position.x += constrained - across;
@@ -1941,28 +2264,7 @@ function spawnCivilianCars(n, candidateFactory = randomParkingSpot, forcedType =
 // ---------------------------------------------------------------------
 // Distanza dall'ostacolo piu' vicino davanti al veicolo (Infinity se libero)
 function scanObstacleAhead(v) {
-  const fx = Math.sin(v.rotation.y), fz = Math.cos(v.rotation.y);
-  const reach = 5 + Math.max(0, v.userData.currentSpeed || 0) * 0.55;
-  const halfW = v.userData.isBike ? getVehicleCollisionSize(v).halfWidth : 1.5;
-  let best = Infinity;
-  const check = (px, pz, radius) => {
-    const rx = px - v.position.x, rz = pz - v.position.z;
-    const along = rx * fx + rz * fz;
-    if (along < 1 || along > reach + radius) return;
-    if (Math.abs(rx * fz - rz * fx) > halfW + radius) return;
-    if (along - radius < best) best = along - radius;
-  };
-  for (const o of worldVehicles) {
-    if (o === v) continue;
-    check(o.position.x, o.position.z, (o.userData.collisionRadius || 2.2) * 0.6);
-  }
-  if (TRAFFIC_BRAKES_FOR_PEDESTRIANS) {
-    for (const p of pedestrians) {
-      if (p.alive) check(p.mesh.position.x, p.mesh.position.z, 0.5);
-    }
-    if (mode === 'foot' && player) check(player.position.x, player.position.z, 0.5);
-  }
-  return best;
+  return scanTrafficObstacle(v, 1).dist;
 }
 
 // Fa fuggire l'auto per un po' (da chiamare quando viene sparata/urtata)
@@ -1970,81 +2272,169 @@ function panicVehicle(vehicle, seconds = 6) {
   const u = vehicle.userData;
   if (!u.hasDriver || u.isWrecked) return;
   u.panic = seconds;
-  u.waypoint = randomTrafficWaypoint(vehicle);
 }
 
 function updateTraffic(dt) {
   const now = clock.elapsedTime;
+  dt = Math.min(dt, 0.05);
+
   for (const v of worldVehicles) {
     const u = v.userData;
-    if (!u.hasDriver || u.isWrecked) continue; // autista morto o veicolo rubato: resta fermo dov'e'
-    if (v === car && mode === 'car') continue;
+    if (!u.hasDriver || u.isWrecked || (v === car && mode === 'car')) {
+      releaseTrafficNode(v);   // autista morto, veicolo rubato o guidato dal giocatore
+      continue;
+    }
+    if (!Number.isFinite(u.tI) || !u.waypoint) initTrafficRoute(v);
+
+    const me = getVehicleCollisionSize(v);
+    const lane = trafficLaneOffset(v);
+    const prev = u.currentSpeed || 0;
+    const reversing = (u.reverseTimer || 0) > 0;
 
     // scansione ostacoli a intervalli (risparmia CPU)
     if (!u.nextScan || now >= u.nextScan) {
-      u.nextScan = now + 0.1 + Math.random() * 0.06;
-      u.obstacle = scanObstacleAhead(v);
+      u.nextScan = now + 0.08 + Math.random() * 0.05;
+      u.scanTime = now;
+      u.obstacle = scanTrafficObstacle(v, 1);
     }
 
-    const wp = u.waypoint;
-    const dx = wp.x - v.position.x, dz = wp.z - v.position.z;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-    if (dist < 3.5) {
-      u.waypoint = randomTrafficWaypoint(v);
-      continue;
+    // --- waypoint: arrivo (o superato) -> prossimo -------------------------
+    const fx = Math.sin(v.rotation.y), fz = Math.cos(v.rotation.y);
+    let wp = u.waypoint;
+    let dx = wp.x - v.position.x, dz = wp.z - v.position.z;
+    let dist = Math.hypot(dx, dz);
+    if (!reversing && (dist < Math.max(3.5, Math.abs(prev) * dt * 2) || (dist < 12 && dx * fx + dz * fz < 0))) {
+      advanceTrafficRoute(v);
+      wp = u.waypoint;
+      dx = wp.x - v.position.x; dz = wp.z - v.position.z;
+      dist = Math.hypot(dx, dz);
     }
 
-    let diff = Math.atan2(dx, dz) - v.rotation.y;
+    // --- sorpasso di ostacolo fermo: il bersaglio si sposta nella corsia opposta
+    let aimX = wp.x, aimZ = wp.z;
+    if (u.overtakeObj) {
+      const oo = u.overtakeObj;
+      const along = (oo.position.x - v.position.x) * fx + (oo.position.z - v.position.z) * fz;
+      if (!oo.parent || now > u.overtakeUntil || wp.turn || along < -(me.halfLength + 4.5)) {
+        u.overtakeObj = null;
+      } else {
+        aimX += u.hz * lane * 1.7;
+        aimZ -= u.hx * lane * 1.7;
+      }
+    }
+
+    let diff = Math.atan2(aimX - v.position.x, aimZ - v.position.z) - v.rotation.y;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
 
+    // --- velocita' desiderata -----------------------------------------------
     const panicking = (u.panic || 0) > 0;
     if (panicking) u.panic -= dt;
     const base = u.driveSpeed * vehicleSpeedMult(v) * (panicking ? 1.35 : 1);
 
-    // velocita' desiderata: rallenta in curva e davanti agli ostacoli
-    let target = base * (1 - 0.65 * Math.min(1, Math.abs(diff) / 1.2));
-    if (u.obstacle !== undefined && u.obstacle < Infinity) {
-      target = Math.min(target, Math.max(0, u.obstacle - 2.5) * 2.2);
+    let target = base * (1 - 0.6 * Math.min(1, Math.abs(diff) / 1.2));   // rallenta in curva
+    if (wp.turn === 1) target = Math.min(target, 7 + dist * 0.7);        // si avvicina all'incrocio per girare
+    else if (wp.turn === 2) target = Math.min(target, 8 + dist * 0.25);  // chiude la curva
+
+    const nodeCap = trafficIntersectionLimit(v, now);                    // precedenze agli incroci
+    target = Math.min(target, nodeCap);
+
+    // distanza di sicurezza e frenata progressiva dietro chi precede
+    const ob = u.obstacle;
+    const blocker = ob && ob.dist < Infinity ? ob.obj : null;
+    if (blocker && !reversing) {
+      const travelled = Math.max(0, prev) * Math.max(0, now - (u.scanTime || now)) * 0.5;
+      const gap = ob.dist - travelled - me.halfLength - 1.2;
+      const decel = (u.brakeRate || 28) * 0.55;
+      let allowed = gap > 0 ? ob.speed * 0.85 + Math.sqrt(2 * decel * gap) : ob.speed * 0.6;
+      if (u.overtakeObj && blocker === u.overtakeObj) allowed = Math.max(allowed, gap > 1 ? 1.8 : 0);
+      target = Math.min(target, allowed);
     }
 
-    // retromarcia di recupero
-    let steerDir = 1;
-    if ((u.reverseTimer || 0) > 0) {
-      u.reverseTimer -= dt;
-      target = -base * 0.35;
-      steerDir = -1;
+    // --- incastri: attesa, retromarcia a priorita', sorpasso, rimedi -------
+    const wantsToMove = base > 3 && nodeCap > 0.5;
+    if (!reversing) {
+      if (wantsToMove && target < 0.6 && Math.abs(prev) < 1) u.stuck = (u.stuck || 0) + dt;
+      else u.stuck = Math.max(0, (u.stuck || 0) - dt * 2);
+    }
+    if (wantsToMove && Math.abs(prev) < 1.2) u.stuckTotal = (u.stuckTotal || 0) + dt;
+    else if (Math.abs(prev) > 3) u.stuckTotal = Math.max(0, (u.stuckTotal || 0) - dt * 3);
+
+    // attesa a un incrocio troppo a lungo: ignora le precedenze per un po'
+    if (nodeCap <= 0.5 && Math.abs(prev) < 1) {
+      u.nodeWait = (u.nodeWait || 0) + dt;
+      if (u.nodeWait > 9) { u.ignoreNodeUntil = now + 5; u.nodeWait = 0; }
     } else {
-      // fermo troppo a lungo con la strada bloccata: prova a liberarsi
-      u.waitTimer = (target < 1 && base > 3) ? (u.waitTimer || 0) + dt : 0;
-      if (u.waitTimer > 3.5) {
-        u.waitTimer = 0;
-        u.reverseTimer = 0.9;
-        u.waypoint = randomTrafficWaypoint(v);
+      u.nodeWait = 0;
+    }
+
+    if ((u.stuck || 0) > 0.8 && !u.overtakeObj && !reversing && now >= (u.nextEscape || 0)) {
+      const bu = blocker && blocker.userData;
+      const isVehicle = !!(bu && bu.collisionRadius !== undefined);
+      const live = isVehicle && bu.hasDriver && !bu.isWrecked;
+      if (blocker && !live && u.stuck > (isVehicle ? 1.2 : 4) + u.prio && !wp.turn &&
+          trafficCanOvertake(v, blocker)) {
+        u.overtakeObj = blocker;                    // auto ferma / relitto / pedone: gira intorno
+        u.overtakeUntil = now + 7;
+        u.stuck = 0;
+      } else if (isVehicle && u.stuck > 2 + u.prio * 2.5) {
+        // frontale o ingorgo: cede chi ha meno priorita' (tempi sfalsati)
+        if (scanTrafficObstacle(v, -1).dist > me.halfLength + 3) u.reverseTimer = 0.7 + Math.random() * 0.7;
+        u.stuck = 0;
+        u.nextEscape = now + 1.5;
       }
     }
 
-    const prev = u.currentSpeed || 0;
-    const rate = target > prev ? (u.accelRate || 14) : (u.brakeRate || 28); // accelerazione / frenata
+    // incastrato da troppo: area di collisione ridotta, poi ricollocamento
+    if ((u.stuckTotal || 0) > 16) {
+      const far = !player || Math.hypot(v.position.x - player.position.x, v.position.z - player.position.z) > 45;
+      if ((far || u.stuckTotal > 26) && relocateTrafficVehicle(v)) continue;
+    }
+    const squeeze = (u.stuckTotal || 0) > 8 ? 0.55 : 1;
+
+    // --- retromarcia di recupero ---------------------------------------------
+    let steerDir = 1;
+    if (reversing) {
+      u.reverseTimer -= dt;
+      if (scanTrafficObstacle(v, -1).dist < me.halfLength + 1) {
+        u.reverseTimer = 0;                          // dietro e' occupato: non retrocedere
+      } else {
+        target = -Math.min(base * 0.35, 5);
+        steerDir = -0.6;
+      }
+    }
+
+    // --- accelerazione / frenata ---------------------------------------------
+    const rate = target > prev ? (u.accelRate || 14) : (u.brakeRate || 28);
     const cs = prev + Math.max(-rate * dt, Math.min(rate * dt, target - prev));
     u.currentSpeed = cs;
     u.engineAcceleration = (cs - prev) / Math.max(dt, 0.001);
 
     // lo sterzo agisce in proporzione alla velocita'
-    const grip = Math.min(1, Math.abs(cs) / 6 + 0.15);
+    const grip = Math.min(1, Math.abs(cs) / 6 + (u.overtakeObj ? 0.5 : 0.15));
     v.rotation.y += diff * steerDir * Math.min(1, dt * (u.turnRate || 2.2)) * grip;
 
     const step = cs * dt;
-    const mv = slideMove(v.position.x, v.position.z, Math.sin(v.rotation.y) * step, Math.cos(v.rotation.y) * step, u.bodyRadius || 1.6, v);
+    const mv = slideMove(v.position.x, v.position.z, Math.sin(v.rotation.y) * step, Math.cos(v.rotation.y) * step,
+      (u.bodyRadius || 1.6) * squeeze, v);
     v.position.x = mv.x; v.position.z = mv.z;
     keepTrafficVehicleOnRoad(v);
+
     if (mv.blocked) {
-      u.currentSpeed *= 0.2;
-      u.reverseTimer = 0.9;
-      u.waypoint = randomTrafficWaypoint(v);
+      u.currentSpeed *= 0.25;
+      u.blockedFor = (u.blockedFor || 0) + dt;
+      u.stuckTotal = (u.stuckTotal || 0) + dt;
+      if (u.blockedFor > 0.4 && !(u.reverseTimer > 0) &&
+          scanTrafficObstacle(v, -1).dist > me.halfLength + 2.5) {
+        u.reverseTimer = 0.6 + Math.random() * 0.6;
+        u.blockedFor = 0;
+      }
+    } else {
+      u.blockedFor = 0;
     }
 
-    updateVehicleDynamics(v, dt, cs, Math.max(-1, Math.min(1, diff * 1.2)) * steerDir, (cs - prev) / Math.max(dt, 0.001));
+    updateVehicleDynamics(v, dt, u.currentSpeed, Math.max(-1, Math.min(1, diff * 1.2)) * (steerDir < 0 ? -1 : 1),
+      (u.currentSpeed - prev) / Math.max(dt, 0.001));
     setVehicleBrakeLights(v, !(u.reverseTimer > 0) && target < prev - 0.1);
   }
 }

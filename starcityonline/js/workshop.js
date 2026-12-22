@@ -29,7 +29,42 @@ const Workshop = (() => {
     {id: 'bianco', name: 'Bianco', color: 0xf2f2ee, price: 100},
     {id: 'nero', name: 'Nero', color: 0x121214, price: 100},
     {id: 'argento', name: 'Argento', color: 0xaab0b8, price: 150},
-    {id: 'oro', name: 'Oro', color: 0xd4a017, price: 500}
+    {id: 'oro', name: 'Oro', color: 0xd4a017, price: 500},
+    {id: 'bordeaux', name: 'Bordeaux', color: 0x6e0f1f, price: 120},
+    {id: 'corallo', name: 'Corallo', color: 0xff6f61, price: 120},
+    {id: 'lime', name: 'Lime', color: 0xb6ff00, price: 140},
+    {id: 'menta', name: 'Menta', color: 0x7dffc4, price: 120},
+    {id: 'turchese', name: 'Turchese', color: 0x00a99d, price: 120},
+    {id: 'bosco', name: 'Verde bosco', color: 0x1f5a34, price: 120},
+    {id: 'elettrico', name: 'Blu elettrico', color: 0x0057ff, price: 130},
+    {id: 'magenta', name: 'Magenta', color: 0xd0107a, price: 130},
+    {id: 'lavanda', name: 'Lavanda', color: 0xb79cff, price: 130},
+    {id: 'antracite', name: 'Antracite', color: 0x3a3f45, price: 120},
+    {id: 'sabbia', name: 'Sabbia', color: 0xc8b27a, price: 100},
+    {id: 'ruggine', name: 'Ruggine', color: 0x8f3b1b, price: 100},
+    {id: 'bronzo', name: 'Bronzo', color: 0xa5682a, price: 200},
+    {id: 'champagne', name: 'Champagne', color: 0xe8d3a2, price: 200}
+  ];
+
+  // finitura della vernice (metalness / roughness della carrozzeria)
+  const FINISHES = [
+    {id: 'standard', name: 'Di serie', color: 0x777b82, price: 0},
+    {id: 'opaco', name: 'Opaco', color: 0x55595f, price: 200, metalness: 0.08, roughness: 0.88},
+    {id: 'satinato', name: 'Satinato', color: 0x7d8189, price: 150, metalness: 0.35, roughness: 0.55},
+    {id: 'lucido', name: 'Lucido', color: 0xb5bac2, price: 250, metalness: 0.6, roughness: 0.15},
+    {id: 'metallizzato', name: 'Metallizzato', color: 0xd3d9e2, price: 400, metalness: 0.85, roughness: 0.25},
+    {id: 'cromato', name: 'Cromato', color: 0xf4f8ff, price: 900, metalness: 0.95, roughness: 0.08}
+  ];
+
+  // strisce da corsa su cofano, tetto e baule
+  const STRIPES = [
+    {id: 'nessuna', name: 'Nessuna', color: null, price: 0},
+    {id: 'bianche', name: 'Bianche', color: 0xf4f4f0, price: 200},
+    {id: 'nere', name: 'Nere', color: 0x0c0c0e, price: 200},
+    {id: 'rosse', name: 'Rosse', color: 0xd91f2f, price: 200},
+    {id: 'gialle', name: 'Gialle', color: 0xf2c200, price: 200},
+    {id: 'azzurre', name: 'Azzurre', color: 0x1fb6e8, price: 200},
+    {id: 'oro', name: 'Oro', color: 0xd4a017, price: 350}
   ];
 
   // "values" = moltiplicatore per livello (indice 0 = di serie)
@@ -38,12 +73,46 @@ const Workshop = (() => {
       prices: [400, 900, 1800], values: [1, 1.15, 1.3, 1.5]},
     {id: 'turbo', name: 'Turbo', info: 'Accelerazione',
       prices: [350, 750], values: [1, 1.25, 1.5]},
+    {id: 'exhaust', name: 'Scarico sportivo', info: 'Velocità massima',
+      prices: [300, 650], values: [1, 1.06, 1.12]},
+    {id: 'gearbox', name: 'Cambio corto', info: 'Accelerazione',
+      prices: [350, 800], values: [1, 1.15, 1.3]},
+    {id: 'weight', name: 'Alleggerimento', info: 'Accelerazione e frenata',
+      prices: [400, 900], values: [1, 1.08, 1.16]},
     {id: 'brakes', name: 'Freni sportivi', info: 'Frenata più corta',
       prices: [250, 500], values: [1, 1.35, 1.7]},
     {id: 'tires', name: 'Gomme da gara', info: 'Sterzo e tenuta di strada',
       prices: [300, 650], values: [1, 1.12, 1.24]},
+    {id: 'diff', name: 'Differenziale', info: 'Più tenuta in uscita di curva',
+      prices: [300, 600], values: [1, 1.15, 1.3]},
     {id: 'armor', name: 'Telaio rinforzato', info: 'Meno danni negli urti',
-      prices: [500, 1100], values: [1, 0.6, 0.3]}
+      prices: [500, 1100], values: [1, 0.6, 0.3]},
+    // ---- nitro: si attiva con doppio tocco su W ----
+    {id: 'nitro', group: 'nitro', name: 'Impianto nitro', info: 'Si attiva con W W (doppio tocco). Serbatoio in secondi',
+      prices: [500, 1000, 1800], values: [0, 4, 7, 11]},
+    {id: 'nitro_refill', group: 'nitro', name: 'Ricarica nitro', info: 'Il serbatoio si ricarica più in fretta',
+      prices: [300, 700], values: [1, 1.7, 2.6], needs: 'nitro'},
+    // ---- impennata (solo moto): durata in secondi, di serie è breve ----
+    {id: 'wheelie', group: 'wheelie', name: 'Impennata prolungata', info: 'Più a lungo in impennata',
+      prices: [300, 700, 1400], values: [3, 5, 8, 12]}
+  ];
+
+  // effetto del nitro per livello dell'impianto (indice 0 = nessun nitro)
+  const NITRO = {
+    speed: [1, 1.25, 1.32, 1.4],        // velocità massima mentre è attivo
+    accel: [1, 2.2, 2.6, 3.0],          // spinta mentre è attivo
+    fullRechargeSeconds: 24,            // tempo per ricaricare un serbatoio vuoto (livello base)
+    cooldown: 1.5,                      // pausa prima che inizi a ricaricarsi
+    minToStart: 0.4                     // serbatoio minimo per poterlo accendere
+  };
+
+  const NITRO_FLAMES = [
+    {id: 'arancio', name: 'Arancio', color: 0xff8a1f, core: 0xfff0b0, price: 0},
+    {id: 'blu', name: 'Blu', color: 0x2f8bff, core: 0xcfeaff, price: 150},
+    {id: 'viola', name: 'Viola', color: 0xa24dff, core: 0xf0d9ff, price: 150},
+    {id: 'verde', name: 'Verde', color: 0x3dff6a, core: 0xe0ffe6, price: 150},
+    {id: 'rosa', name: 'Rosa', color: 0xff3fa0, core: 0xffd9ee, price: 150},
+    {id: 'bianca', name: 'Bianca', color: 0xdfe9ff, core: 0xffffff, price: 250}
   ];
 
   const RIMS = [
@@ -51,7 +120,13 @@ const Workshop = (() => {
     {id: 'neri', name: 'Neri', color: 0x15171b, price: 150},
     {id: 'rossi', name: 'Rossi', color: 0xd91f2f, price: 180},
     {id: 'azzurri', name: 'Azzurri', color: 0x1fd6ff, price: 180},
-    {id: 'dorati', name: 'Dorati', color: 0xe0ac1c, price: 350}
+    {id: 'dorati', name: 'Dorati', color: 0xe0ac1c, price: 350},
+    {id: 'bianchi', name: 'Bianchi', color: 0xf2f2f2, price: 180},
+    {id: 'verdi', name: 'Verdi', color: 0x4dff6a, price: 180},
+    {id: 'viola', name: 'Viola', color: 0x9b4dff, price: 200},
+    {id: 'rosa', name: 'Rosa', color: 0xff2f92, price: 200},
+    {id: 'bronzo', name: 'Bronzo', color: 0xa5682a, price: 250},
+    {id: 'cromo', name: 'Cromati', color: 0xe8f4ff, price: 400, metalness: 0.95, roughness: 0.08}
   ];
 
   const NEONS = [
@@ -59,10 +134,54 @@ const Workshop = (() => {
     {id: 'ciano', name: 'Ciano', color: 0x2fe6ff, price: 300},
     {id: 'rosa', name: 'Rosa', color: 0xff2f92, price: 300},
     {id: 'verde', name: 'Verde', color: 0x4dff6a, price: 300},
-    {id: 'viola', name: 'Viola', color: 0x9b4dff, price: 300}
+    {id: 'viola', name: 'Viola', color: 0x9b4dff, price: 300},
+    {id: 'bianco', name: 'Bianco', color: 0xffffff, price: 300},
+    {id: 'rosso', name: 'Rosso', color: 0xff2a2a, price: 300},
+    {id: 'arancio', name: 'Arancio', color: 0xff8a1f, price: 300},
+    {id: 'blu', name: 'Blu', color: 0x2f6bff, price: 300},
+    {id: 'giallo', name: 'Giallo', color: 0xffe92f, price: 300},
+    {id: 'arcobaleno', name: 'Arcobaleno', color: 0xff00ff, price: 800, rainbow: true}
   ];
 
-  const SPOILER_PRICE = 250;
+  // vetri
+  const TINTS = [
+    {id: 'serie', name: 'Di serie', color: 0x1b2a38, price: 0},
+    {id: 'fume', name: 'Fumé', color: 0x0d141b, price: 150, opacity: 0.82},
+    {id: 'neri', name: 'Oscurati', color: 0x050607, price: 220, opacity: 0.96},
+    {id: 'azzurri', name: 'Azzurrati', color: 0x2a7fb0, price: 180, opacity: 0.6},
+    {id: 'verdi', name: 'Verdi', color: 0x2f8f5a, price: 180, opacity: 0.6},
+    {id: 'dorati', name: 'Dorati', color: 0xb58a2a, price: 220, opacity: 0.62},
+    {id: 'rosa', name: 'Rosati', color: 0xc9507f, price: 220, opacity: 0.6}
+  ];
+
+  const SPOILERS = [
+    {id: 'nessuno', name: 'Nessuno', color: null, price: 0},
+    {id: 'ducktail', name: 'Ducktail', color: 0x9aa0a8, price: 200},
+    {id: 'sport', name: 'Sport', color: 0x9aa0a8, price: 250},
+    {id: 'gt', name: 'Ala GT', color: 0x9aa0a8, price: 450}
+  ];
+
+  const KITS = [
+    {id: 'nessuno', name: 'Di serie', color: null, price: 0},
+    {id: 'sport', name: 'Kit sport (nero)', color: 0x15171a, price: 300},
+    {id: 'racing', name: 'Kit racing (in tinta)', color: 0xd91f2f, price: 450}
+  ];
+
+  const LIGHTBARS = [
+    {id: 'nessuna', name: 'Nessuna', color: null, price: 0},
+    {id: 'bianca', name: 'Bianca', color: 0xf4fbff, price: 350},
+    {id: 'ambra', name: 'Ambra', color: 0xffa31a, price: 350},
+    {id: 'ghiaccio', name: 'Ghiaccio', color: 0x2fe6ff, price: 400},
+    {id: 'rosa', name: 'Rosa', color: 0xff2f92, price: 400}
+  ];
+
+  // assetto: offset verticale della scocca rispetto alle ruote
+  const RIDES = [
+    {id: 'serie', name: 'Di serie', color: 0x777b82, price: 0, offset: 0},
+    {id: 'ribassato', name: 'Ribassato', color: 0x9aa0a8, price: 300, offset: -0.07},
+    {id: 'slammed', name: 'Radente', color: 0xb5bac2, price: 500, offset: -0.12},
+    {id: 'rialzato', name: 'Rialzato', color: 0x7d8189, price: 300, offset: 0.1}
+  ];
 
   // ---- stato -------------------------------------------------------------
   let site = null;                // dimensioni dell'officina nel mondo
@@ -77,6 +196,14 @@ const Workshop = (() => {
   const rimMaterials = new Map();
   let neonTexture = null;
   let ui = null;
+  let rainbowTime = 0;
+  // nitro
+  let nitroSource = null;          // 'key' | 'touch' | null
+  let nitroVehicle = null;
+  let lastWTap = 0;
+  let nitroFovBoost = 0;
+  let nitroAudio = null;
+  let lastNitroPct = -1;
 
   // =====================================================================
   // 1. COSTRUZIONE DELL'EDIFICIO
@@ -491,9 +618,10 @@ const Workshop = (() => {
     panel(createSignTexture('STAR GARAGE', '#17324f', '#f2c230'), 8, 2, cx, 5.2, innerBack + 0.06, 0);
     panel(pegboardTexture(), 6.4, 3.2, innerLeft + 0.06, 3.2, benchZ, Math.PI / 2);
     panel(posterTexture('TURBO', 'PIÙ POTENZA', '#8f2420', '#ffc34d'), 3, 2, cx - 7.4, 4.4, innerBack + 0.06, 0);
-    panel(posterTexture('VERNICE', '12 COLORI', '#1d5b6e', '#7dffd4'), 3, 2, cx + 7.4, 4.4, innerBack + 0.06, 0);
+    panel(posterTexture('VERNICE', '26 COLORI', '#1d5b6e', '#7dffd4'), 3, 2, cx + 7.4, 4.4, innerBack + 0.06, 0);
     panel(posterTexture('GOMME', 'DA GARA', '#2c2f33', '#f2c230'), 2.7, 1.8, innerLeft + 0.06, 4.2, bayZ + 5.4, Math.PI / 2);
     panel(posterTexture('STAR CITY', 'MOTORS CLUB', '#3b2358', '#ff6fb0'), 3, 2, innerRight - 0.06, 5.7, bayZ - 4.5, -Math.PI / 2);
+    panel(posterTexture('NITRO', 'DOPPIO W', '#0f2a5e', '#4dd2ff'), 3, 2, innerRight - 0.06, 5.7, bayZ + 5.6, -Math.PI / 2);
     panel(clockTexture(), 1.2, 1.2, innerRight - 0.06, 5.9, bayZ + 2, -Math.PI / 2);
 
     [-4, 4].forEach(oz => {
@@ -604,6 +732,8 @@ const Workshop = (() => {
   // 3. AGGIORNAMENTO PER FRAME
   // =====================================================================
   function update(dt) {
+    updateNitro(dt);
+    updateWheelie(dt);
     if (!site) return;
     const target = mode === 'car' ? car.position : player.position;
     const nearDoor = Math.abs(target.x - site.cx) < 9.5 &&
@@ -631,8 +761,12 @@ const Workshop = (() => {
     }
 
     // il neon si spegne sui relitti
+    rainbowTime += dt;
     worldVehicles.forEach(v => {
-      if (v.userData.neonMesh) v.userData.neonMesh.visible = !v.userData.isWrecked;
+      const u = v.userData;
+      if (!u.neonMesh) return;
+      u.neonMesh.visible = !u.isWrecked;
+      if (u.neonRainbow) u.neonMesh.material.color.setHSL((rainbowTime * 0.25) % 1, 1, 0.55);
     });
   }
 
@@ -674,26 +808,48 @@ const Workshop = (() => {
     const u = v.userData;
     if (!u.mods) {
       u.mods = {
-        engine: 0, turbo: 0, brakes: 0, tires: 0, armor: 0,
-        paint: 'originale', rims: 'serie', neon: 'nessuno', spoiler: false,
-        owned: new Set(['paint:originale', 'rims:serie', 'neon:nessuno']),
-        originalColors: (u.bodyMats || []).map(material => material.userData.baseColor.clone())
+        paint: 'originale', finish: 'standard', stripes: 'nessuna', rims: 'serie', neon: 'nessuno',
+        tint: 'serie', spoiler: 'nessuno', kit: 'nessuno', lightbar: 'nessuna', ride: 'serie', flame: 'arancio',
+        owned: new Set(['paint:originale', 'finish:standard', 'stripes:nessuna', 'rims:serie', 'neon:nessuno',
+          'tint:serie', 'spoiler:nessuno', 'kit:nessuno', 'lightbar:nessuna', 'ride:serie', 'flame:arancio']),
+        originalColors: (u.bodyMats || []).map(material => material.userData.baseColor.clone()),
+        originalFinish: (u.bodyMats || []).map(material => ({metalness: material.metalness, roughness: material.roughness}))
       };
+      UPGRADES.forEach(item => {u.mods[item.id] = 0;});
     }
     return u.mods;
   }
 
-  // moltiplicatori usati da updateCar
-  function getPerformance(v) {
+  const upgradeById = id => UPGRADES.find(item => item.id === id);
+
+  function nitroInfo(v) {
     const mods = v && v.userData && v.userData.mods;
-    const value = id => UPGRADES.find(item => item.id === id).values[mods ? mods[id] : 0];
-    const engine = value('engine'), tires = value('tires');
+    const level = mods ? mods.nitro : 0;
     return {
-      speed: engine,
-      accel: engine * value('turbo'),
-      brake: value('brakes'),
-      turn: tires,
-      grip: tires * tires
+      level,
+      capacity: upgradeById('nitro').values[level],
+      refill: upgradeById('nitro_refill').values[mods ? mods.nitro_refill : 0]
+    };
+  }
+
+  // moltiplicatori usati da updateCar (withNitro = false per i valori "a riposo")
+  function getPerformance(v, withNitro = true) {
+    const u = v && v.userData;
+    const mods = u && u.mods;
+    const value = id => upgradeById(id).values[mods ? mods[id] : 0];
+    const engine = value('engine'), tires = value('tires'), weight = value('weight');
+    const level = mods ? mods.nitro : 0;
+    const boosting = withNitro && !!u && u.nitroActive === true && level > 0;
+    return {
+      speed: engine * value('exhaust') * (boosting ? NITRO.speed[level] : 1),
+      accel: engine * value('turbo') * value('gearbox') * weight * (boosting ? NITRO.accel[level] : 1),
+      brake: value('brakes') * (1 + (weight - 1) * 0.5),
+      // in impennata lo sterzo è meno reattivo
+      turn: tires * (1 - 0.4 * ((u && u.wheelieAngle) || 0) / 0.62),
+      grip: tires * tires * value('diff'),
+      boosting,
+      // finito il nitro la velocità scende gradualmente invece di tagliarsi di colpo
+      coast: !!u && (u.nitroActive === true || (u.nitroTail || 0) > 0)
     };
   }
 
@@ -719,6 +875,19 @@ const Workshop = (() => {
     mods.paint = id;
   }
 
+  function applyFinish(v, id) {
+    const mods = getMods(v);
+    const finish = FINISHES.find(item => item.id === id);
+    const shades = paintShades(v);
+    (v.userData.bodyMats || []).forEach((material, i) => {
+      if (shades[i] === null) return;
+      const base = mods.originalFinish[i];
+      material.metalness = finish.metalness !== undefined ? finish.metalness : base.metalness;
+      material.roughness = finish.roughness !== undefined ? finish.roughness : base.roughness;
+    });
+    mods.finish = id;
+  }
+
   function applyRims(v, id) {
     const rim = RIMS.find(item => item.id === id);
     const standard = getVehicleAssets().rim;
@@ -726,7 +895,9 @@ const Workshop = (() => {
     if (id !== 'serie') {
       if (!rimMaterials.has(id)) {
         rimMaterials.set(id, new THREE.MeshStandardMaterial({
-          color: rim.color, metalness: 0.7, roughness: 0.3, emissive: rim.color, emissiveIntensity: 0.12
+          color: rim.color, emissive: rim.color, emissiveIntensity: 0.12,
+          metalness: rim.metalness !== undefined ? rim.metalness : 0.7,
+          roughness: rim.roughness !== undefined ? rim.roughness : 0.3
         }));
       }
       material = rimMaterials.get(id);
@@ -743,6 +914,7 @@ const Workshop = (() => {
     const neon = NEONS.find(item => item.id === id);
     const u = v.userData;
     getMods(v).neon = id;
+    u.neonRainbow = !!neon.rainbow;
     if (!neon.color) {
       if (u.neonMesh) v.remove(u.neonMesh);
       u.neonMesh = null;
@@ -776,30 +948,304 @@ const Workshop = (() => {
     u.neonMesh.material.color.setHex(neon.color);
   }
 
+  const CAR_TYPES = ['sedan', 'hatch', 'suv', 'supercar'];
+
+  // strisce, kit, barra led e assetto si montano solo sulle auto
+  function supportsBodywork(v) {
+    return CAR_TYPES.includes(v.userData.vehicleType);
+  }
+
   // l'alettone si monta solo sulle auto che non ne hanno già uno
   function supportsSpoiler(v) {
     return ['sedan', 'hatch', 'suv'].includes(v.userData.vehicleType);
   }
 
-  function setSpoiler(v, enabled) {
+  function ownMaterial(v, material) {
+    (v.userData.ownedMaterials || (v.userData.ownedMaterials = [])).push(material);
+    return material;
+  }
+
+  // ---- strisce da corsa ----------------------------------------------------
+  function buildStripes(v) {
     const u = v.userData;
-    getMods(v).spoiler = enabled;
-    if (!u.spoiler) {
-      if (!enabled) return;
-      const type = u.vehicleType;
-      const spec = VEHICLE_TYPES[type];
-      const group = new THREE.Group();
-      const onRoof = type !== 'sedan';
-      const y = onRoof ? u.cabinRoofY + 0.2 : spec.lowY + spec.bh + 0.34;
-      const z = onRoof ? spec.cabin[3][0] - 0.05 : -spec.bl / 2 + 0.32;
-      const postHeight = onRoof ? 0.2 : 0.34;
-      vb(group, u.bodyMats[0], spec.bw * 0.86, 0.07, 0.44, 0, y, z);
-      [-0.55, 0.55].forEach(x => vb(group, getVehicleAssets().black, 0.07, postHeight, 0.12, x, y - postHeight / 2, z));
-      [-1, 1].forEach(side => vb(group, getVehicleAssets().black, 0.05, 0.2, 0.48, side * spec.bw * 0.43, y + 0.02, z));
-      u.chassis.add(group);
-      u.spoiler = group;
+    const spec = VEHICLE_TYPES[u.vehicleType];
+    const material = ownMaterial(v, new THREE.MeshStandardMaterial({
+      color: 0xffffff, metalness: 0.2, roughness: 0.4,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+    }));
+    u.stripeMat = material;
+    const group = new THREE.Group();
+    const pr = spec.cabin;
+    const topY = spec.lowY + spec.bh + 0.012;
+    const front = spec.bl / 2 - 0.1, rear = -spec.bl / 2 + 0.1;
+    const hoodStart = pr[1][0], trunkEnd = pr[0][0];
+    const roofFront = pr[2][0], roofBack = pr[3][0];
+    [-0.17, 0.17].forEach(x => {
+      vb(group, material, 0.2, 0.012, front - hoodStart, x, topY, (front + hoodStart) / 2, false);
+      if (trunkEnd - rear > 0.05) vb(group, material, 0.2, 0.012, trunkEnd - rear, x, topY, (trunkEnd + rear) / 2, false);
+      vb(group, material, 0.2, 0.012, roofFront - roofBack + 0.04, x, u.cabinRoofY + 0.042, (roofFront + roofBack) / 2, false);
+    });
+    u.chassis.add(group);
+    return group;
+  }
+
+  function applyStripes(v, id) {
+    const u = v.userData;
+    const item = STRIPES.find(entry => entry.id === id);
+    getMods(v).stripes = id;
+    if (!item.color) {
+      if (u.stripes) u.stripes.visible = false;
+      return;
     }
-    u.spoiler.visible = enabled;
+    if (!u.stripes) u.stripes = buildStripes(v);
+    u.stripeMat.color.setHex(item.color);
+    u.stripes.visible = true;
+  }
+
+  // ---- vetri ---------------------------------------------------------------
+  function glassMeshes(v) {
+    const u = v.userData;
+    if (!u.glassList) {
+      const glass = getVehicleAssets().glass;
+      u.glassList = [];
+      v.traverse(object => {
+        if (object.isMesh && object.material === glass) u.glassList.push(object);
+      });
+    }
+    return u.glassList;
+  }
+
+  const supportsTint = v => glassMeshes(v).length > 0;
+
+  function applyTint(v, id) {
+    const u = v.userData;
+    const item = TINTS.find(entry => entry.id === id);
+    const list = glassMeshes(v);
+    const standard = getVehicleAssets().glass;
+    getMods(v).tint = id;
+    if (id === 'serie') {
+      list.forEach(mesh => {mesh.material = standard;});
+      return;
+    }
+    if (!u.glassMat) u.glassMat = ownMaterial(v, standard.clone());
+    u.glassMat.color.setHex(item.color);
+    u.glassMat.opacity = item.opacity !== undefined ? item.opacity : 0.62;
+    list.forEach(mesh => {mesh.material = u.glassMat;});
+  }
+
+  // ---- alettoni ------------------------------------------------------------
+  function buildSpoiler(v, style) {
+    const u = v.userData;
+    const type = u.vehicleType;
+    const spec = VEHICLE_TYPES[type];
+    const A = getVehicleAssets();
+    const body = u.bodyMats[0];
+    const group = new THREE.Group();
+    const onRoof = type !== 'sedan';
+    const y = onRoof ? u.cabinRoofY + 0.2 : spec.lowY + spec.bh + 0.34;
+    const z = onRoof ? spec.cabin[3][0] - 0.05 : -spec.bl / 2 + 0.32;
+    const postHeight = onRoof ? 0.2 : 0.34;
+
+    if (style === 'sport') {
+      vb(group, body, spec.bw * 0.86, 0.07, 0.44, 0, y, z);
+      [-0.55, 0.55].forEach(x => vb(group, A.black, 0.07, postHeight, 0.12, x, y - postHeight / 2, z));
+      [-1, 1].forEach(side => vb(group, A.black, 0.05, 0.2, 0.48, side * spec.bw * 0.43, y + 0.02, z));
+    } else if (style === 'gt') {
+      const top = y + 0.16;
+      const wing = vb(group, body, spec.bw * 0.94, 0.06, 0.56, 0, top, z);
+      wing.rotation.x = 0.08;
+      vb(group, A.black, spec.bw * 0.94, 0.03, 0.12, 0, top + 0.05, z - 0.2);
+      [-0.6, 0.6].forEach(x => vb(group, A.black, 0.08, postHeight + 0.16, 0.14, x, top - (postHeight + 0.16) / 2, z + 0.05));
+      [-1, 1].forEach(side => vb(group, A.black, 0.05, 0.3, 0.6, side * spec.bw * 0.47, top + 0.04, z));
+    } else {                                   // ducktail: labbro basso rialzato
+      const lipY = onRoof ? u.cabinRoofY + 0.02 : spec.lowY + spec.bh + 0.05;
+      const lipZ = onRoof ? spec.cabin[3][0] - 0.12 : -spec.bl / 2 + 0.3;
+      const lip = vb(group, body, spec.bw * 0.9, 0.06, 0.34, 0, lipY, lipZ);
+      lip.rotation.x = 0.28;
+    }
+    u.chassis.add(group);
+    return group;
+  }
+
+  function setSpoiler(v, id) {
+    const u = v.userData;
+    getMods(v).spoiler = id;
+    if (!u.spoilers) u.spoilers = {};
+    Object.keys(u.spoilers).forEach(key => {u.spoilers[key].visible = false;});
+    if (id === 'nessuno') return;
+    if (!u.spoilers[id]) u.spoilers[id] = buildSpoiler(v, id);
+    u.spoilers[id].visible = true;
+  }
+
+  // ---- kit carrozzeria -----------------------------------------------------
+  function buildKit(v, style) {
+    const u = v.userData;
+    const spec = VEHICLE_TYPES[u.vehicleType];
+    const A = getVehicleAssets();
+    const material = style === 'racing' ? u.bodyMats[0] : A.black;
+    const group = new THREE.Group();
+    const {bw, bl, lowY, wheelBase, wheelR} = spec;
+    vb(group, material, bw + 0.06, 0.05, 0.38, 0, lowY + 0.04, bl / 2 + 0.1);            // splitter
+    const skirt = Math.max(0.8, wheelBase * 2 - wheelR * 2 - 0.25);
+    [-1, 1].forEach(side => {
+      vb(group, material, 0.08, 0.14, skirt, side * (bw / 2 + 0.025), lowY + 0.1, 0);     // minigonne
+      vb(group, A.black, 0.06, 0.04, skirt, side * (bw / 2 + 0.05), lowY + 0.02, 0, false);
+    });
+    vb(group, material, bw * 0.78, 0.08, 0.32, 0, lowY + 0.06, -bl / 2 - 0.08);          // estrattore
+    [-0.4, 0, 0.4].forEach(x => vb(group, A.black, 0.04, 0.12, 0.3, x * bw * 0.5, lowY + 0.08, -bl / 2 - 0.1, false));
+    if (style === 'racing') {                                                              // alette anteriori
+      [-1, 1].forEach(side => vb(group, A.black, 0.22, 0.03, 0.22, side * (bw / 2 - 0.12), lowY + 0.22, bl / 2 + 0.02, false));
+    }
+    u.chassis.add(group);
+    return group;
+  }
+
+  function applyKit(v, id) {
+    const u = v.userData;
+    getMods(v).kit = id;
+    if (!u.kits) u.kits = {};
+    Object.keys(u.kits).forEach(key => {u.kits[key].visible = false;});
+    if (id === 'nessuno') return;
+    if (!u.kits[id]) u.kits[id] = buildKit(v, id);
+    u.kits[id].visible = true;
+  }
+
+  // ---- barra led sul tetto -------------------------------------------------
+  function applyLightbar(v, id) {
+    const u = v.userData;
+    const item = LIGHTBARS.find(entry => entry.id === id);
+    getMods(v).lightbar = id;
+    if (!item.color) {
+      if (u.lightbar) u.lightbar.visible = false;
+      return;
+    }
+    if (!u.lightbar) {
+      const spec = VEHICLE_TYPES[u.vehicleType];
+      const A = getVehicleAssets();
+      const cw = spec.bw * 0.84;
+      const z = (spec.cabin[2][0] + spec.cabin[3][0]) / 2;
+      const y = u.cabinRoofY + 0.1;
+      u.lightbarMat = ownMaterial(v, new THREE.MeshBasicMaterial({color: 0xffffff}));
+      const group = new THREE.Group();
+      vb(group, A.black, cw * 0.8, 0.06, 0.2, 0, y, z);
+      [-1, 1].forEach(side => vb(group, A.black, 0.06, 0.06, 0.12, side * cw * 0.3, y - 0.05, z, false));
+      for (let i = 0; i < 6; i++) {
+        vb(group, u.lightbarMat, cw * 0.11, 0.05, 0.14, -cw * 0.34 + i * (cw * 0.68 / 5), y + 0.045, z, false);
+      }
+      u.chassis.add(group);
+      u.lightbar = group;
+    }
+    u.lightbarMat.color.setHex(item.color);
+    u.lightbar.visible = true;
+  }
+
+  // ---- assetto -------------------------------------------------------------
+  function applyRide(v, id) {
+    const item = RIDES.find(entry => entry.id === id);
+    getMods(v).ride = id;
+    if (v.userData.chassis) v.userData.chassis.position.y = item.offset;
+  }
+
+  // ---- scarichi e fiamme del nitro ----------------------------------------
+  // posizione degli scarichi nel sistema locale del veicolo
+  function exhaustLayout(v) {
+    const u = v.userData;
+    const spec = VEHICLE_TYPES[u.vehicleType];
+    if (spec) return {xs: [-0.5, 0.5], y: spec.lowY + 0.16, z: -spec.bl / 2 - 0.06};
+    const {halfWidth, halfLength, centerOffset} = getVehicleCollisionSize(v);
+    const scale = v.scale.x;
+    const single = !!u.isBike;
+    return {
+      xs: single ? [centerOffset.x / scale] : [-halfWidth * 0.4 / scale, halfWidth * 0.4 / scale],
+      y: (single ? 0.4 : 0.55) / scale,
+      z: (centerOffset.z - halfLength) / scale
+    };
+  }
+
+  // punte cromate dello scarico sportivo (la supercar le ha già)
+  function applyExhaustVisual(v) {
+    const u = v.userData;
+    const level = getMods(v).exhaust;
+    if (!VEHICLE_TYPES[u.vehicleType] || u.vehicleType === 'supercar' || !u.chassis) return;
+    if (!u.exhaustTips) {
+      const A = getVehicleAssets();
+      const layout = exhaustLayout(v);
+      const group = new THREE.Group();
+      layout.xs.forEach(x => {
+        const tip = new THREE.Mesh(A.cyl, A.chrome);
+        tip.rotation.x = Math.PI / 2;
+        tip.position.set(x, layout.y, layout.z + 0.04);
+        group.add(tip);
+        const inner = new THREE.Mesh(A.cyl, A.black);
+        inner.rotation.x = Math.PI / 2;
+        inner.position.set(x, layout.y, layout.z - 0.08);
+        group.add(inner);
+      });
+      u.chassis.add(group);
+      u.exhaustTips = group;
+    }
+    const radius = level >= 2 ? 0.1 : 0.07;
+    u.exhaustTips.children.forEach((mesh, i) => {
+      mesh.scale.set(radius * (i % 2 ? 0.7 : 1), i % 2 ? 0.05 : 0.22, radius * (i % 2 ? 0.7 : 1));
+    });
+    u.exhaustTips.visible = level > 0;
+  }
+
+  function ensureFlames(v) {
+    const u = v.userData;
+    if (u.nitroFlames) return u.nitroFlames;
+    const parent = u.chassis || v;
+    const layout = exhaustLayout(v);
+    const flameGeo = new THREE.ConeGeometry(0.16, 1, 8, 1, true);
+    flameGeo.translate(0, 0.5, 0);
+    u.flameMat = ownMaterial(v, new THREE.MeshBasicMaterial({
+      color: 0xff8a1f, transparent: true, opacity: 0.85, depthWrite: false,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+    }));
+    u.flameCoreMat = ownMaterial(v, new THREE.MeshBasicMaterial({
+      color: 0xfff0b0, transparent: true, opacity: 0.95, depthWrite: false,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+    }));
+    const group = new THREE.Group();
+    group.visible = false;
+    layout.xs.forEach(x => {
+      const outer = new THREE.Mesh(flameGeo, u.flameMat);
+      const core = new THREE.Mesh(flameGeo, u.flameCoreMat);
+      [outer, core].forEach(mesh => {
+        mesh.rotation.x = -Math.PI / 2;           // la punta guarda dietro il veicolo
+        mesh.position.set(x, layout.y, layout.z);
+        group.add(mesh);
+      });
+      core.scale.set(0.5, 1, 0.5);
+    });
+    parent.add(group);
+    u.nitroFlames = group;
+    applyFlame(v, getMods(v).flame);
+    return group;
+  }
+
+  function applyFlame(v, id) {
+    const u = v.userData;
+    const flame = NITRO_FLAMES.find(item => item.id === id);
+    getMods(v).flame = id;
+    if (!u.flameMat) return;
+    u.flameMat.color.setHex(flame.color);
+    u.flameCoreMat.color.setHex(flame.core);
+  }
+
+  function animateFlames(v) {
+    const u = v.userData;
+    if (!u.nitroFlames) return;
+    const active = u.nitroActive === true && !u.isWrecked;
+    u.nitroFlames.visible = active;
+    if (!active) return;
+    const level = getMods(v).nitro;
+    const length = (1.1 + level * 0.45) / v.scale.x;
+    u.nitroFlames.children.forEach((mesh, i) => {
+      const flicker = 0.8 + Math.random() * 0.4;
+      const core = i % 2 === 1;
+      mesh.scale.set(core ? 0.5 : 1, length * flicker * (core ? 0.6 : 1), core ? 0.5 : 1);
+    });
   }
 
   function repairCost(v) {
@@ -841,28 +1287,47 @@ const Workshop = (() => {
     message = alreadyOwned ? `Montato: ${item.name}` : `Acquistato: ${item.name}`;
   }
 
+  const COSMETICS = {
+    paint: {list: PAINTS, apply: applyPaint},
+    finish: {list: FINISHES, apply: applyFinish},
+    stripes: {list: STRIPES, apply: applyStripes, supported: supportsBodywork},
+    rims: {list: RIMS, apply: applyRims},
+    neon: {list: NEONS, apply: applyNeon},
+    tint: {list: TINTS, apply: applyTint, supported: supportsTint},
+    lightbar: {list: LIGHTBARS, apply: applyLightbar, supported: supportsBodywork},
+    flame: {list: NITRO_FLAMES, apply: (v, id) => {ensureFlames(v); applyFlame(v, id);}},
+    spoiler: {list: SPOILERS, apply: setSpoiler, supported: supportsSpoiler},
+    kit: {list: KITS, apply: applyKit, supported: supportsBodywork},
+    ride: {list: RIDES, apply: applyRide, supported: supportsBodywork}
+  };
+
   function handleAction(action, id) {
     const mods = getMods(vehicle);
     message = '';
-    if (action === 'paint') {
-      equip('paint', PAINTS.find(p => p.id === id) || {id: 'originale', name: 'Colore originale', price: 0}, applyPaint);
-    } else if (action === 'rims') {
-      equip('rims', RIMS.find(r => r.id === id), applyRims);
-    } else if (action === 'neon') {
-      equip('neon', NEONS.find(n => n.id === id), applyNeon);
+    const cosmetic = COSMETICS[action];
+    if (cosmetic) {
+      const item = cosmetic.list.find(entry => entry.id === id) ||
+        (action === 'paint' ? {id: 'originale', name: 'Colore originale', price: 0} : null);
+      if (item && (!cosmetic.supported || cosmetic.supported(vehicle))) equip(action, item, cosmetic.apply);
     } else if (action === 'upgrade') {
-      const item = UPGRADES.find(entry => entry.id === id);
+      const item = upgradeById(id);
       const level = mods[id];
+      if (item.group === 'wheelie' && !supportsWheelie(vehicle)) return render();
+      if (item.needs && !mods[item.needs]) {
+        message = 'Prima installa l\'impianto nitro';
+        return render();
+      }
       if (level >= item.prices.length || !pay(item.prices[level])) return render();
       mods[id] = level + 1;
       if (id === 'armor') vehicle.userData.damageChanceMult = item.values[mods[id]];
-      message = `${item.name}: livello ${mods[id]} installato`;
-    } else if (action === 'spoiler' && supportsSpoiler(vehicle)) {
-      const owned = mods.owned.has('spoiler');
-      if (!owned && !pay(SPOILER_PRICE)) return render();
-      mods.owned.add('spoiler');
-      setSpoiler(vehicle, !mods.spoiler);
-      message = mods.spoiler ? 'Alettone montato' : 'Alettone smontato';
+      if (id === 'exhaust') applyExhaustVisual(vehicle);
+      if (id === 'nitro') {
+        ensureFlames(vehicle);
+        vehicle.userData.nitroFuel = item.values[mods[id]];     // serbatoio pieno appena installato
+        message = `${item.name}: livello ${mods[id]} installato. Doppio W per attivarlo!`;
+      } else {
+        message = `${item.name}: livello ${mods[id]} installato`;
+      }
     } else if (action === 'repair') {
       const cost = repairCost(vehicle);
       if (!cost || !pay(cost)) return render();
@@ -904,29 +1369,60 @@ const Workshop = (() => {
       <button type="button" class="ws-buy${locked ? ' is-locked' : ''}" data-action="${action}" data-id="${id}"${disabled ? ' disabled' : ''}>${label}</button></div>`;
   }
 
+  function section(title, action, list) {
+    const mods = getMods(vehicle);
+    return `<h3>${title}</h3><div class="ws-grid">${list.map(item => swatch(action, item, mods[action])).join('')}</div>`;
+  }
+
+  function upgradeRow(item) {
+    const mods = getMods(vehicle);
+    const level = mods[item.id];
+    const max = item.prices.length;
+    const dots = '■'.repeat(level) + '□'.repeat(max - level);
+    const done = level >= max;
+    const blocked = !!item.needs && !mods[item.needs];
+    const label = done ? 'MAX' : blocked ? 'SERVE NITRO' : money(item.prices[level]);
+    const extra = (item.id === 'nitro' && level) || item.id === 'wheelie' ? ` · ora ${item.values[level]}s` : '';
+    return row(`${item.name} <span class="ws-level">${dots}</span>`, item.info + extra, label, 'upgrade', item.id,
+      done || blocked, !done && !blocked && state.money < item.prices[level]);
+  }
+
   function renderBody() {
     const mods = getMods(vehicle);
+    const note = text => `<div class="ws-note">${text}</div>`;
     if (tab === 'paint') {
       const original = {id: 'originale', name: 'Originale', price: 0, color: mods.originalColors[0] && mods.originalColors[0].getHex()};
-      return `<div class="ws-grid">${[original, ...PAINTS].map(item => swatch('paint', item, mods.paint)).join('')}</div>`;
+      let html = section('Colore', 'paint', [original, ...PAINTS]);
+      html += section('Finitura', 'finish', FINISHES);
+      if (supportsBodywork(vehicle)) html += section('Strisce da corsa', 'stripes', STRIPES);
+      return html;
     }
     if (tab === 'performance') {
-      return UPGRADES.map(item => {
-        const level = mods[item.id];
-        const max = item.prices.length;
-        const dots = '■'.repeat(level) + '□'.repeat(max - level);
-        const done = level >= max;
-        return row(`${item.name} <span class="ws-level">${dots}</span>`, item.info,
-          done ? 'MAX' : money(item.prices[level]), 'upgrade', item.id, done, !done && state.money < item.prices[level]);
-      }).join('');
+      const mechanics = UPGRADES.filter(item => !item.group).map(upgradeRow).join('');
+      const nitro = UPGRADES.filter(item => item.group === 'nitro').map(upgradeRow).join('');
+      const wheelie = supportsWheelie(vehicle)
+        ? `<h3>Impennata · tasto Q</h3>${UPGRADES.filter(item => item.group === 'wheelie').map(upgradeRow).join('')}` +
+          note('Si può impennare solo alla velocità massima della moto.')
+        : '';
+      return `${mechanics}<h3>Nitro · doppio tocco su W</h3>${nitro}` +
+        note('Premi W due volte di fila e tieni premuto per attivare il nitro. Si ricarica da solo quando non lo usi.') + wheelie;
     }
-    let html = `<h3>Cerchi</h3><div class="ws-grid">${RIMS.map(item => swatch('rims', item, mods.rims)).join('')}</div>`;
-    html += `<h3>Neon sottoscocca</h3><div class="ws-grid">${NEONS.map(item => swatch('neon', item, mods.neon)).join('')}</div>`;
-    if (supportsSpoiler(vehicle)) {
-      const owned = mods.owned.has('spoiler');
-      const label = mods.spoiler ? 'SMONTA' : owned ? 'MONTA' : money(SPOILER_PRICE);
-      html += `<h3>Carrozzeria</h3>${row('Alettone', 'In tinta con il veicolo', label, 'spoiler', '', false, !owned && state.money < SPOILER_PRICE)}`;
+    if (tab === 'body') {
+      if (!supportsBodywork(vehicle)) return note('Alettoni, kit, barra led e assetto sono disponibili solo per le auto.');
+      let html = supportsSpoiler(vehicle)
+        ? section('Alettone', 'spoiler', SPOILERS)
+        : note('Questo modello ha già un alettone di serie.');
+      html += section('Kit carrozzeria', 'kit', KITS);
+      html += section('Assetto', 'ride', RIDES);
+      return html;
     }
+    let html = section('Cerchi', 'rims', RIMS);
+    html += section('Neon sottoscocca', 'neon', NEONS);
+    if (supportsTint(vehicle)) html += section('Vetri', 'tint', TINTS);
+    if (supportsBodywork(vehicle)) html += section('Barra led sul tetto', 'lightbar', LIGHTBARS);
+    html += mods.nitro > 0
+      ? section('Fiamme del nitro', 'flame', NITRO_FLAMES)
+      : `<h3>Fiamme del nitro</h3>${note('Installa l\'impianto nitro in MECCANICA per scegliere il colore delle fiamme.')}`;
     return html;
   }
 
@@ -936,10 +1432,12 @@ const Workshop = (() => {
     ui.money.textContent = money(state.money);
     ui.vehicle.textContent = vehicleName(vehicle);
     const base = getVehicleDisplayMaxKmh(vehicle);
-    const perf = getPerformance(vehicle);
+    const perf = getPerformance(vehicle, false);
+    const nitroLevel = getMods(vehicle).nitro;
     ui.stats.innerHTML = `<span>VEL. MAX <strong>${Math.round(base * vehicleSpeedMult(vehicle))} KM/H</strong></span>
       <span>ACCEL. <strong>${Math.round(perf.accel * 100)}%</strong></span>
-      <span>INTEGRITÀ <strong>${Math.round(vehicleSpeedMult(vehicle) * 100)}%</strong></span>`;
+      <span>INTEGRITÀ <strong>${Math.round(vehicleSpeedMult(vehicle) * 100)}%</strong></span>` +
+      (nitroLevel ? `<span>NITRO <strong>LV ${nitroLevel}</strong></span>` : '');
     ui.tabs.forEach(button => button.classList.toggle('is-active', button.dataset.tab === tab));
     ui.body.innerHTML = renderBody();
     ui.body.scrollTop = scroll;
@@ -953,6 +1451,7 @@ const Workshop = (() => {
 
   function openMenu() {
     if (menuOpen || mode !== 'car' || !vehicleInside(car) || car.userData.isWrecked) return;
+    stopNitro();
     menuOpen = true;
     vehicle = car;
     getMods(vehicle);
@@ -1022,6 +1521,261 @@ const Workshop = (() => {
     return false;
   }
 
+  // =====================================================================
+  // 6. NITRO (doppio W)
+  // =====================================================================
+  function playNitroSound() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!nitroAudio) nitroAudio = new AudioCtx();
+      const ctx = nitroAudio;
+      if (ctx.state === 'suspended') ctx.resume();
+      const now = ctx.currentTime;
+      const length = Math.floor(ctx.sampleRate * 0.9);
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 1.5);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.value = 1.2;
+      filter.frequency.setValueAtTime(500, now);
+      filter.frequency.exponentialRampToValueAtTime(3200, now + 0.7);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.35, now + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      source.start();
+    } catch (error) { /* l'audio è opzionale */ }
+  }
+
+  function startNitro(source) {
+    if (menuOpen || mode !== 'car' || !car || car.userData.isWrecked) return false;
+    const info = nitroInfo(car);
+    if (!info.level) return false;
+    const u = car.userData;
+    ensureFlames(car);
+    if (u.nitroFuel === undefined) u.nitroFuel = info.capacity;
+    if (u.nitroActive) return true;
+    if (u.nitroFuel < NITRO.minToStart) {
+      showToast('Nitro in ricarica...');
+      return false;
+    }
+    u.nitroActive = true;
+    u.nitroTail = 0;
+    nitroSource = source;
+    nitroVehicle = car;
+    playNitroSound();
+    return true;
+  }
+
+  function stopNitro() {
+    if (nitroVehicle) {
+      const u = nitroVehicle.userData;
+      if (u.nitroActive) {
+        u.nitroActive = false;
+        u.nitroTail = 2;                 // la velocità in eccesso cala piano piano
+        u.nitroCooldown = NITRO.cooldown;
+      }
+    }
+    nitroSource = null;
+    nitroVehicle = null;
+  }
+
+  // doppio tocco su W: il secondo tocco (tenuto premuto) accende il nitro
+  function onKeyDown(e) {
+    if (e.repeat || e.key.toLowerCase() !== 'w') return;
+    const now = performance.now();
+    if (now - lastWTap < 320) {
+      lastWTap = 0;
+      startNitro('key');
+    } else {
+      lastWTap = now;
+    }
+  }
+
+  function tickNitroVehicle(v, dt) {
+    const u = v.userData;
+    if (!u.mods || !u.mods.nitro) return;
+    if (u.nitroTail > 0) u.nitroTail = Math.max(0, u.nitroTail - dt);
+    if (u.nitroActive) return;
+    const info = nitroInfo(v);
+    if (u.nitroFuel === undefined) u.nitroFuel = info.capacity;
+    if (u.nitroCooldown > 0) {
+      u.nitroCooldown -= dt;
+      return;
+    }
+    if (u.nitroFuel < info.capacity) {
+      const rate = info.capacity / NITRO.fullRechargeSeconds * info.refill;
+      u.nitroFuel = Math.min(info.capacity, u.nitroFuel + rate * dt);
+    }
+  }
+
+  function updateNitro(dt) {
+    if (nitroVehicle) {
+      const u = nitroVehicle.userData;
+      const driving = mode === 'car' && nitroVehicle === car && !u.isWrecked && !menuOpen;
+      if (!driving || (nitroSource === 'key' && !keys['w'])) {
+        stopNitro();
+      } else {
+        u.nitroFuel = Math.max(0, u.nitroFuel - dt);
+        if (u.nitroFuel <= 0) {
+          stopNitro();
+          showToast('Nitro esaurito');
+        }
+      }
+    }
+
+    worldVehicles.forEach(v => tickNitroVehicle(v, dt));
+    if (car && worldVehicles.indexOf(car) < 0) tickNitroVehicle(car, dt);
+    worldVehicles.forEach(animateFlames);
+    if (car && worldVehicles.indexOf(car) < 0) animateFlames(car);
+
+    // effetto "velocità": il campo visivo si allarga mentre il nitro è acceso
+    const boosting = mode === 'car' && car && car.userData.nitroActive === true && !menuOpen;
+    nitroFovBoost += ((boosting ? 14 : 0) - nitroFovBoost) * Math.min(1, dt * 4);
+
+    updateNitroHud();
+  }
+
+  function updateNitroHud() {
+    if (!ui || !ui.nitroWrap) return;
+    const info = mode === 'car' && car && !menuOpen ? nitroInfo(car) : null;
+    const show = !!info && info.level > 0;
+    ui.nitroWrap.style.display = show ? 'block' : 'none';
+    if (ui.nitroTouch) ui.nitroTouch.style.display = show ? '' : 'none';
+    if (!show) {
+      lastNitroPct = -1;
+      return;
+    }
+    const u = car.userData;
+    const fuel = u.nitroFuel === undefined ? info.capacity : u.nitroFuel;
+    const pct = Math.round(fuel / info.capacity * 100);
+    if (pct !== lastNitroPct) {
+      ui.nitroFill.style.width = pct + '%';
+      lastNitroPct = pct;
+    }
+    ui.nitroWrap.classList.toggle('is-active', u.nitroActive === true);
+    ui.nitroWrap.classList.toggle('is-empty', fuel < NITRO.minToStart);
+  }
+
+  // =====================================================================
+  // 7. IMPENNATA (tieni premuto Q in moto)
+  // =====================================================================
+  const WHEELIE = {
+    maxAngle: 0.62,        // inclinazione massima (rad)
+    riseRate: 2.2,         // quanto in fretta si alza
+    fallRate: 3.2,         // quanto in fretta scende
+    recharge: 1 / 6,       // la barra si ricarica in ~6 secondi (la durata dipende dall'upgrade)
+    cooldown: 0.6,         // pausa prima della ricarica
+    resume: 0.25,          // dopo averla svuotata serve almeno il 25% per riprovare
+    startSpeed: 0.95,      // per partire serve il 95% della velocità massima della moto
+    keepSpeed: 0.9         // per restare in impennata non si può scendere sotto il 90%
+  };
+  let wheelieCar = null;   // ultima moto toccata, per farla riabbassare
+  let lastWheeliePct = -1;
+  let wheelieSpeedReady = false;
+  let prevQ = false;
+
+  const supportsWheelie = v => !!v && !!v.userData && v.userData.isBike === true && !v.userData.isQuad && !!v.userData.chassis;
+
+  // secondi di impennata disponibili (cresce con l'upgrade)
+  function wheelieDuration(v) {
+    const mods = v.userData.mods;
+    return upgradeById('wheelie').values[mods ? mods.wheelie : 0];
+  }
+
+  // velocità massima "a riposo" della moto, senza il boost temporaneo del nitro
+  function wheelieTopSpeed(v) {
+    const u = v.userData;
+    if (!u.maxSpeedNow) return Infinity;
+    const full = getPerformance(v).speed, rest = getPerformance(v, false).speed;
+    return u.maxSpeedNow * rest / full;
+  }
+
+  function tickWheelie(v, dt, wanted) {
+    const u = v.userData;
+    if (u.wheelieFuel === undefined) u.wheelieFuel = 1;
+    if (u.wheelieAngle === undefined) u.wheelieAngle = 0;
+    if (u.isWrecked) {
+      u.wheelieAngle = 0;
+      u.wheelieActive = false;
+      return;
+    }
+    if (u.wheelieLocked && u.wheelieFuel >= WHEELIE.resume) u.wheelieLocked = false;
+    let hold = wanted && !u.wheelieLocked;
+    if (hold && u.wheelieFuel <= 0) {
+      u.wheelieLocked = true;
+      hold = false;
+    }
+    u.wheelieActive = hold;
+
+    const previous = u.wheelieAngle;
+    if (hold) {
+      u.wheelieFuel = Math.max(0, u.wheelieFuel - dt / wheelieDuration(v));
+      u.wheelieCooldown = WHEELIE.cooldown;
+      u.wheelieAngle = Math.min(WHEELIE.maxAngle, u.wheelieAngle + WHEELIE.riseRate * dt);
+    } else {
+      u.wheelieAngle = Math.max(0, u.wheelieAngle - WHEELIE.fallRate * dt);
+      if (u.wheelieCooldown > 0) u.wheelieCooldown -= dt;
+      else u.wheelieFuel = Math.min(1, u.wheelieFuel + WHEELIE.recharge * dt);
+    }
+
+    if (u.wheelieAngle > 0 || previous > 0) {
+      // la moto ruota attorno al punto di contatto della ruota posteriore
+      const a = u.wheelieAngle;
+      const wb = u.bikeSpec ? u.bikeSpec.wb : 0.8;
+      u.chassis.rotation.x = -a;
+      u.chassis.position.y = wb * Math.sin(a);
+      u.chassis.position.z = -wb * (1 - Math.cos(a));
+    }
+  }
+
+  function updateWheelie(dt) {
+    if (wheelieCar && wheelieCar !== car) {
+      tickWheelie(wheelieCar, dt, false);
+      if (!wheelieCar.userData.wheelieAngle) wheelieCar = null;
+    }
+    if (supportsWheelie(car)) {
+      const u = car.userData;
+      const factor = u.wheelieActive ? WHEELIE.keepSpeed : WHEELIE.startSpeed;
+      wheelieSpeedReady = carSpeed >= wheelieTopSpeed(car) * factor;
+      const q = !!keys['q'];
+      const riding = mode === 'car' && !menuOpen;
+      if (q && !prevQ && riding && !wheelieSpeedReady) showToast('Puoi impennare solo alla velocità massima');
+      prevQ = q;
+      tickWheelie(car, dt, riding && q && wheelieSpeedReady);
+      wheelieCar = car;
+    }
+    updateWheelieHud();
+  }
+
+  function updateWheelieHud() {
+    if (!ui || !ui.wheelieWrap) return;
+    const show = mode === 'car' && !menuOpen && supportsWheelie(car);
+    ui.wheelieWrap.style.display = show ? 'block' : 'none';
+    if (ui.wheelieTouch) ui.wheelieTouch.style.display = show ? '' : 'none';
+    if (!show) {
+      lastWheeliePct = -1;
+      return;
+    }
+    const u = car.userData;
+    const fuel = u.wheelieFuel === undefined ? 1 : u.wheelieFuel;
+    const pct = Math.round(fuel * 100);
+    if (pct !== lastWheeliePct) {
+      ui.wheelieFill.style.width = pct + '%';
+      lastWheeliePct = pct;
+    }
+    ui.wheelieWrap.classList.toggle('is-active', u.wheelieActive === true);
+    ui.wheelieWrap.classList.toggle('is-empty', u.wheelieLocked === true);
+    ui.wheelieWrap.classList.toggle('is-wait', !wheelieSpeedReady && u.wheelieActive !== true);
+  }
+
   function setupUI() {
     const root = document.getElementById('workshop-hud');
     ui = {
@@ -1034,7 +1788,13 @@ const Workshop = (() => {
       message: root.querySelector('#ws-message'),
       repair: root.querySelector('#ws-repair'),
       tabs: [...root.querySelectorAll('[data-tab]')],
-      prompt: document.getElementById('workshop-prompt')
+      prompt: document.getElementById('workshop-prompt'),
+      nitroWrap: document.getElementById('nitro-wrap'),
+      nitroFill: document.getElementById('nitro-fill'),
+      nitroTouch: document.getElementById('nitro-touch'),
+      wheelieWrap: document.getElementById('wheelie-wrap'),
+      wheelieFill: document.getElementById('wheelie-fill'),
+      wheelieTouch: document.getElementById('wheelie-touch')
     };
     root.addEventListener('click', e => {
       const button = e.target.closest('button');
@@ -1047,6 +1807,33 @@ const Workshop = (() => {
       } else if (button.id === 'ws-exit') closeMenu();
       else if (button.dataset.action) handleAction(button.dataset.action, button.dataset.id);
     });
+    if (ui.nitroTouch) {
+      ui.nitroTouch.addEventListener('touchstart', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        startNitro('touch');
+      }, {passive: false});
+      const release = e => {
+        e.preventDefault();
+        if (nitroSource === 'touch') stopNitro();
+      };
+      ui.nitroTouch.addEventListener('touchend', release, {passive: false});
+      ui.nitroTouch.addEventListener('touchcancel', release, {passive: false});
+    }
+    if (ui.wheelieTouch) {
+      // su touch: tieni premuto il pulsante per impennare
+      ui.wheelieTouch.addEventListener('touchstart', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        keys['q'] = true;
+      }, {passive: false});
+      const releaseWheelie = e => {
+        e.preventDefault();
+        keys['q'] = false;
+      };
+      ui.wheelieTouch.addEventListener('touchend', releaseWheelie, {passive: false});
+      ui.wheelieTouch.addEventListener('touchcancel', releaseWheelie, {passive: false});
+    }
     ui.prompt.addEventListener('click', e => {
       e.preventDefault();
       e.stopPropagation();
@@ -1056,8 +1843,44 @@ const Workshop = (() => {
 
   setupUI();
 
+  // ---------- multiplayer: leggere e applicare le modifiche di un veicolo ----------
+  const NET_KEYS = [...Object.keys(COSMETICS), ...UPGRADES.map(item => item.id)];
+
+  function netRead(v) {
+    const mods = v.userData.mods;
+    return mods ? Object.fromEntries(NET_KEYS.map(key => [key, mods[key]])) : null;
+  }
+
+  function netWrite(v, data) {
+    if (!data || typeof data !== 'object') return;
+    const mods = getMods(v);
+    for (const key of NET_KEYS) {
+      const value = data[key];
+      if (value === undefined || value === mods[key]) continue;
+      const cosmetic = COSMETICS[key];
+      if (cosmetic) {
+        if (cosmetic.supported && !cosmetic.supported(v)) continue;
+        cosmetic.apply(v, value);
+        mods.owned.add(`${key}:${value}`);
+        mods[key] = value;
+      } else {
+        mods[key] = value;
+        if (key === 'armor') v.userData.damageChanceMult = upgradeById(key).values[value];
+        if (key === 'exhaust') applyExhaustVisual(v);
+        if (key === 'nitro' && value) ensureFlames(v);
+      }
+    }
+  }
+
+  function netNitro(v, on) {
+    v.userData.nitroActive = on;
+    animateFlames(v);
+  }
+
   return {
-    build, update, updateCamera, constrainCamera, handleKey, getPerformance,
+    net: {read: netRead, write: netWrite, repair, nitro: netNitro},
+    build, update, updateCamera, constrainCamera, handleKey, onKeyDown, getPerformance,
+    getFovBoost: () => nitroFovBoost,
     openMenu, closeMenu, isOpen: () => menuOpen
   };
 })();

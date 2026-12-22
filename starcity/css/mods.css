@@ -1,0 +1,325 @@
+/* ---------- MENU MOD (pannello nascosto, tasto M nel menu iniziale) ---------- */
+#mods-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300; /* sopra menu iniziale (50) e trailer (64) */
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 12px calc(env(safe-area-inset-bottom, 0px) + 12px);
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.86);
+  color: #f4f5f0;
+  font-family: Consolas, 'Courier New', monospace;
+}
+
+#mods-overlay.visible {
+  display: flex;
+}
+
+.mods-panel {
+  width: min(640px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #fff;
+  background: #050505;
+  box-shadow: 7px 7px 0 rgba(255, 255, 255, 0.16);
+  box-sizing: border-box;
+}
+
+.mods-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 18px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.mods-kicker {
+  color: #999;
+  font-size: 10px;
+  letter-spacing: 2px;
+  line-height: 1.4;
+}
+
+.mods-panel h2 {
+  margin: 4px 0 0;
+  font-size: 22px;
+  letter-spacing: 3px;
+}
+
+#mods-close-btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #fff;
+  background: transparent;
+  color: #fff;
+  font: 700 16px/1 Consolas, 'Courier New', monospace;
+  cursor: pointer;
+}
+
+#mods-close-btn:hover,
+#mods-close-btn:focus-visible {
+  background: #fff;
+  color: #000;
+  outline: none;
+}
+
+.mods-body {
+  padding: 14px 18px 4px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+#mods-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.55);
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #bbb;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+#mods-drop.dragging {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: #fff;
+  color: #fff;
+}
+
+#mods-load-btn {
+  min-height: 42px;
+  padding: 10px 20px;
+  border: 1px solid #fff;
+  background: #fff;
+  color: #000;
+  font: 700 12px Consolas, 'Courier New', monospace;
+  letter-spacing: 1.5px;
+  cursor: pointer;
+}
+
+#mods-load-btn:hover,
+#mods-load-btn:focus-visible {
+  background: #bbb;
+  outline: none;
+}
+
+.mods-message {
+  display: none;
+  margin-top: 12px;
+  padding: 9px 11px;
+  border: 1px solid #fff;
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.4px;
+}
+
+.mods-message.ok,
+.mods-message.error,
+.mods-message.warn {
+  display: block;
+}
+
+.mods-message.ok {
+  border-color: #6dd58c;
+  color: #6dd58c;
+}
+
+.mods-message.error {
+  border-color: #ff3b3b;
+  color: #ff8a8a;
+  background: rgba(255, 59, 59, 0.08);
+}
+
+.mods-message.warn {
+  border-color: #ffce33;
+  color: #ffce33;
+}
+
+.mods-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 18px 0 8px;
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #999;
+}
+
+.mods-section-title strong {
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid #fff;
+  color: #fff;
+  text-align: center;
+}
+
+#mods-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mods-empty {
+  padding: 22px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  text-align: center;
+  color: #888;
+  font-size: 11px;
+  line-height: 1.7;
+  letter-spacing: 0.5px;
+}
+
+.mod-card {
+  padding: 12px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.mod-card.active {
+  border-color: #fff;
+}
+
+.mod-card.disabled {
+  opacity: 0.65;
+}
+
+.mod-card.error {
+  border-color: #ff3b3b;
+}
+
+.mod-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.mod-name {
+  margin: 0;
+  font-size: 15px;
+  letter-spacing: 1px;
+  overflow-wrap: anywhere;
+}
+
+.mod-version {
+  color: #ccc;
+  font-size: 11px;
+}
+
+.mod-status {
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid #fff;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+}
+
+.mod-status.active {
+  background: #fff;
+  color: #000;
+}
+
+.mod-status.disabled {
+  color: #999;
+  border-color: #666;
+}
+
+.mod-status.error {
+  color: #ff8a8a;
+  border-color: #ff3b3b;
+}
+
+.mod-author {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #aaa;
+}
+
+.mod-author strong {
+  color: #fff;
+}
+
+.mod-desc {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #ddd;
+  overflow-wrap: anywhere;
+}
+
+.mod-error {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-left: 3px solid #ff3b3b;
+  background: rgba(255, 59, 59, 0.08);
+  color: #ff8a8a;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.mod-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mod-actions button {
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 1px solid #fff;
+  background: transparent;
+  color: #fff;
+  font: 700 10px Consolas, 'Courier New', monospace;
+  letter-spacing: 1.5px;
+  cursor: pointer;
+}
+
+.mod-actions button:hover,
+.mod-actions button:focus-visible {
+  background: #fff;
+  color: #000;
+  outline: none;
+}
+
+.mod-actions button.danger {
+  border-color: #ff3b3b;
+  color: #ff8a8a;
+}
+
+.mod-actions button.danger:hover,
+.mod-actions button.danger:focus-visible,
+.mod-actions button.danger.confirm {
+  background: #ff3b3b;
+  color: #fff;
+}
+
+.mods-footer {
+  padding: 12px 18px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.25);
+  margin-top: 14px;
+  font-size: 10px;
+  line-height: 1.5;
+  letter-spacing: 0.5px;
+  color: #888;
+}
+
+.mods-footer b {
+  color: #ffce33;
+}
+
+@media (max-width: 600px) {
+  .mods-header {padding: 14px 12px 10px;}
+  .mods-body {padding: 12px 12px 2px;}
+  .mods-footer {padding: 10px 12px 12px;}
+  .mods-panel h2 {font-size: 18px;}
+}

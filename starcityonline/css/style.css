@@ -1700,3 +1700,35 @@
     body.quality-low .hud-panel {
       backdrop-filter: none;
     }
+
+/* ---------- Multiplayer ---------- */
+#mp-panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10000;display:none;box-sizing:border-box;
+  width:min(340px,90vw);max-height:92vh;overflow:auto;padding:22px;background:#000;color:#fff;text-align:center;
+  border:1px solid rgba(255,255,255,.25);box-shadow:0 0 0 100vmax rgba(0,0,0,.85);
+  font:12px Consolas,'Courier New',monospace;letter-spacing:1px}
+#mp-panel b{font-size:16px;letter-spacing:4px}
+#mp-panel p{color:#aaa;line-height:1.5;margin:10px 0 14px}
+#mp-panel button,#mp-panel input:not([type=checkbox]){box-sizing:border-box;border:1px solid rgba(255,255,255,.5);
+  border-radius:2px;background:transparent;color:#fff;font-family:inherit;padding:10px}
+#mp-panel button{font-weight:800;font-size:12px;letter-spacing:1.5px;cursor:pointer}
+#mp-panel button:hover{background:#fff;color:#000}
+#mp-panel input[type=text],#mp-panel .mp-wide{display:block;width:100%;margin-top:8px;text-align:center}
+#mp-panel input[type=text]{font-size:15px}
+#mp-panel input[type=checkbox]{accent-color:#fff}
+#mp-panel label{display:block;margin-top:10px;color:#aaa}
+#mp-panel .mp-row{display:flex;gap:8px;margin-top:14px}
+#mp-panel .mp-row input{flex:1;min-width:0;text-align:center;font-size:18px;letter-spacing:6px;text-transform:uppercase}
+#mp-panel button.mp-main{background:#fff;color:#000;border-color:#fff}
+#mp-panel button.mp-main:hover{background:#d8d8d8}
+#mp-panel [hidden]{display:none!important}
+#mp-open{display:flex;align-items:center;justify-content:center;gap:12px;margin:10px auto 0;padding:15px 22px;
+  background:#fff;border:1px solid #fff;border-radius:2px;color:#000;cursor:pointer;
+  font-size:14px;font-weight:800;letter-spacing:1.5px;
+  box-shadow:none;
+  transition:background .18s ease}
+#mp-open span{font-size:11px}
+#mp-open:hover{background:#d8d8d8;box-shadow:none}
+#hud #mp-hud{position:fixed;pointer-events:none;box-sizing:border-box;color:#fff;text-align:center;white-space:pre-line;
+  font:700 10px Consolas,'Courier New',monospace;letter-spacing:1px;text-shadow:1px 1px 0 #000;z-index:22}
+#hud #mp-hud{padding:3px 2px}
+#mp-hud { display: none; }

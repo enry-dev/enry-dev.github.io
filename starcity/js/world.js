@@ -1017,7 +1017,7 @@ function buildPoliceStation(cx, cz, lotSize) {
 
   const sign = new THREE.Mesh(
     new THREE.PlaneGeometry(12, 2.6),
-    new THREE.MeshBasicMaterial({map: createSignTexture('POLIZIA', '#173c61', '#e5c363')})
+    new THREE.MeshBasicMaterial({map: createSignTexture('PAOLOZIA', '#173c61', '#e5c363')})
   );
   sign.position.set(cx, 7.9, frontZ - 0.14);
   sign.rotation.y = Math.PI;
@@ -1821,7 +1821,8 @@ function buildCity() {
         buildPlayerHouse(cx, cz, lotSize, CITY_HOUSE_BLOCKS.indexOf(key));
       } else if (CITY_SHOPS[key]) {
         mapLocations.push({type: 'shop', label: CITY_SHOPS[key].label, x: cx, z: cz});
-        buildShop(cx, cz, lotSize, CITY_SHOPS[key]);
+        if (CITY_SHOPS[key].label === 'OFFICINA') Workshop.build(cx, cz, lotSize, CITY_SHOPS[key]);
+        else buildShop(cx, cz, lotSize, CITY_SHOPS[key]);
       } else {
         const isDowntown = Math.abs(i - BLOCKS / 2) < 2 && Math.abs(j - BLOCKS / 2) < 2;
         const isIndustrial = i >= BLOCKS - 2 && j > 1 && j < BLOCKS - 2;

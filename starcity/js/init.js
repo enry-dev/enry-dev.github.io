@@ -133,9 +133,28 @@ function executeConsoleCommand(command) {
       return;
     }
 
+    if (state.permanentWanted) {
+      showToast('Le 6 stelle sono permanenti fino all\'arresto.');
+      return;
+    }
+
     state.wanted = stars;
     lastCrimeTime = clock.elapsedTime;
     showToast(`Livello ricercato impostato a ${stars} stelle`);
+    return;
+  }
+
+  if (commandName === '/option' && objectName === 'money') {
+    const amount = Number(parts[2]);
+    if (parts.length !== 3 || !/^\d+$/.test(parts[2]) ||
+        !Number.isSafeInteger(amount) || amount < 0) {
+      showToast('Uso: /option money <importo>');
+      return;
+    }
+
+    state.money += amount;
+    updateHUD();
+    showToast(`Soldi aggiunti: $ ${amount.toLocaleString('it-IT')}`);
     return;
   }
 
@@ -163,6 +182,24 @@ function executeConsoleCommand(command) {
     return;
   }
 
+  if (commandName === '/player' && objectName === 'fly') {
+    const setting = parts[2] && parts[2].toLowerCase();
+    if (parts.length !== 3 || (setting !== 'enable' && setting !== 'disable')) {
+      showToast('Uso: /player fly <enable o disable>');
+      return;
+    }
+
+    player.userData.flyEnabled = setting === 'enable';
+    if (player.userData.flyEnabled) {
+      player.visible = false;
+    } else {
+      player.position.y = 0;
+      updatePlayerVisibility();
+    }
+    showToast(setting === 'enable' ? 'Volo del giocatore attivo: SPAZIO sale, SHIFT scende' : 'Volo del giocatore disattivato');
+    return;
+  }
+
   if (commandName === '/vehicle' && objectName === 'fly') {
     const setting = parts[2] && parts[2].toLowerCase();
     if (parts.length !== 3 || (setting !== 'enable' && setting !== 'disable')) {
@@ -176,30 +213,50 @@ function executeConsoleCommand(command) {
     return;
   }
 
+  if (window.StarCityMods && StarCityMods.runCommand(command)) return;
   showToast('Comando non riconosciuto');
 }
 
 const GRAPHICS_QUALITY_STORAGE_KEY = 'starcity-graphics-quality';
+// pixelRatio: risoluzione di rendering (null = fino a quella dello schermo)
+// shadowRange: metà lato dell'area con ombre, centrata sul giocatore
+// viewDistance: fine della nebbia; oltre, veicoli e persone non vengono disegnati
+// headlights: fari che illuminano davvero (solo desktop)
 const GRAPHICS_QUALITY_SETTINGS = {
-  low: {pixelRatio: 0.8, shadowMapSize: 512, shadows: false},
-  medium: {pixelRatio: 1.25, shadowMapSize: 1024, shadows: true},
-  high: {pixelRatio: null, shadowMapSize: 2048, shadows: true}
+  low: {pixelRatio: 0.75, mobilePixelRatio: 0.75, shadows: false, shadowMapSize: 512, shadowRange: 60,
+    viewDistance: 180, headlights: 0, interiorLights: false, effectLights: false, smoke: 24},
+  medium: {pixelRatio: 1.25, mobilePixelRatio: 1, shadows: true, shadowMapSize: 1024, shadowRange: 75,
+    viewDistance: 250, headlights: 3, interiorLights: true, effectLights: false, smoke: 48},
+  high: {pixelRatio: null, mobilePixelRatio: 1.5, shadows: true, shadowMapSize: 2048, shadowRange: 130,
+    viewDistance: 320, headlights: 5, interiorLights: true, effectLights: true, smoke: 84}
 };
 
-function applyGraphicsQuality() {
-  const settings = GRAPHICS_QUALITY_SETTINGS[graphicsQuality];
-  if (!settings || !renderer) return;
+function getGraphicsSettings() {
+  return GRAPHICS_QUALITY_SETTINGS[graphicsQuality] || GRAPHICS_QUALITY_SETTINGS.high;
+}
 
-  const originalPixelRatio = isMobileDevice ? 1.5 : 2;
-  const pixelRatio = settings.pixelRatio === null
-    ? Math.min(window.devicePixelRatio, originalPixelRatio)
-    : Math.min(window.devicePixelRatio, settings.pixelRatio);
-  renderer.setPixelRatio(pixelRatio);
+function applyGraphicsQuality() {
+  if (!renderer) return;
+  const settings = getGraphicsSettings();
+
+  const requested = isMobileDevice ? settings.mobilePixelRatio : settings.pixelRatio;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, requested === null ? 2 : requested));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  document.body.classList.toggle('quality-low', graphicsQuality === 'low');
+
+  // luci puntiformi fisse (casa, officina): pesano su ogni pixel, spente in bassa
+  scene.children.forEach(object => {
+    if (object.isPointLight) object.visible = settings.interiorLights;
+  });
 
   if (sun) {
     renderer.shadowMap.enabled = settings.shadows && !isMobileDevice;
+    renderer.shadowMap.autoUpdate = true;
     sun.castShadow = renderer.shadowMap.enabled;
+    const shadowCamera = sun.shadow.camera;
+    shadowCamera.left = shadowCamera.bottom = -settings.shadowRange;
+    shadowCamera.right = shadowCamera.top = settings.shadowRange;
+    shadowCamera.updateProjectionMatrix();
     if (sun.shadow.mapSize.x !== settings.shadowMapSize) {
       sun.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
       if (sun.shadow.map) {
@@ -226,6 +283,12 @@ function initializeGraphicsQuality() {
     if (!Object.prototype.hasOwnProperty.call(GRAPHICS_QUALITY_SETTINGS, qualitySelect.value)) return;
     graphicsQuality = qualitySelect.value;
     applyGraphicsQuality();
+    // in pausa ridisegna subito un fotogramma (altrimenti lo schermo resta nero)
+    if (running && paused) {
+      updateDayNight(0);
+      updateDistanceCulling();
+      renderer.render(scene, camera);
+    }
     try {
       localStorage.setItem(GRAPHICS_QUALITY_STORAGE_KEY, graphicsQuality);
     } catch (error) {
@@ -239,7 +302,8 @@ function init() {
   scene = new THREE.Scene();
   clock = new THREE.Clock();
 
-  isMobileDevice = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 900;
+  // solo il tocco: una finestra stretta su computer non è un telefono
+  isMobileDevice = window.matchMedia('(pointer: coarse)').matches;
 
   camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 2000);
 
@@ -253,11 +317,8 @@ function init() {
   sun = new THREE.DirectionalLight(0xffffff, 1.0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -CITY_HALF;
-  sun.shadow.camera.right = CITY_HALF;
-  sun.shadow.camera.top = CITY_HALF;
-  sun.shadow.camera.bottom = -CITY_HALF;
-  sun.shadow.camera.far = 500;
+  sun.shadow.camera.far = 600;
+  sun.shadow.bias = -0.0004;
   scene.add(sun);
   scene.add(sun.target);
   initializeGraphicsQuality();
@@ -269,6 +330,7 @@ function init() {
   scene.add(sunMesh);
 
   buildCity();
+  applyGraphicsQuality(); // ora che le luci della città esistono
   buildStarField();
   buildWater();
   spawnPedestrians(28);
@@ -320,6 +382,12 @@ function init() {
 
   window.addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
+    // con il menu officina aperto la tastiera comanda solo l'officina
+    if (running && !paused && document.activeElement !== commandInput && Workshop.handleKey(e)) return;
+    if (Workshop.isOpen() && key !== 'escape') {
+      e.preventDefault();
+      return;
+    }
     if (key === 'tab') {
       e.preventDefault();
       const consoleVisible = commandConsole && commandConsole.classList.contains('console-visible');
@@ -354,6 +422,8 @@ function init() {
     }
     if (key === ' ' && running && mode === 'foot') e.preventDefault();
     keys[key] = true;
+    Workshop.onKeyDown(e); // doppio tocco su W = nitro
+    if (e.repeat && key === 'e') return; // tenere premuto E non fa entrare/uscire a raffica
     handleKeyDown(e);
   });
   window.addEventListener('keyup', e => {

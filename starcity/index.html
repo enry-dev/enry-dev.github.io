@@ -6,6 +6,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>StarCity</title>
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/workshop.css">
+  <link rel="stylesheet" href="css/mods.css">
+  <link rel="icon" type="image/png" href="images/favicon/favicon-96x96.png?v=6.0" sizes="96x96" />
+  <link rel="icon" type="image/svg+xml" href="images/favicon/favicon.svg?v=6.0" />
+  <link rel="shortcut icon" href="images/favicon/favicon.ico?v=6.0" />
+  <link rel="apple-touch-icon" sizes="180x180" href="images/favicon/apple-touch-icon.png?v=6.0" />
+  <meta name="apple-mobile-web-app-title" content="StarCity" />
+  <link rel="manifest" href="images/favicon/site.webmanifest?v=6.0" />
 </head>
 
 <body>
@@ -28,12 +36,45 @@
         </div>
         <div class="start-copy">
           <button id="start-btn"><span>▶</span> INIZIA A GIOCARE</button>
+          <div id="start-loading" class="start-loading" role="status" aria-live="polite" hidden>
+            <div class="start-loading-title">AVVIO DEL GIOCO</div>
+            <div id="start-progress-track" class="start-progress-track" role="progressbar" aria-label="Caricamento del gioco" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="start-progress-fill" class="start-progress-fill"></div>
+            </div>
+            <div id="start-loading-status" class="start-loading-status">Preparazione...</div>
+          </div>
           <div id="desktop-only-note">TASTIERA, MOUSE O CONTROLLI TOUCH</div>
           <div id="loading-note">© 2026 EnryDev. Tutti i diritti riservati.</div>
         </div>
       </section>
     </main>
-    <div class="version-label">VERSIONE 5.1 (28/11/2026)</div>
+    <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
+  </div>
+
+  <div id="mods-overlay" role="dialog" aria-modal="true" aria-labelledby="mods-title">
+    <div class="mods-panel">
+      <div class="mods-header">
+        <div>
+          <div class="mods-kicker">STAR CITY // MOD LOADER</div>
+          <h2 id="mods-title">MENU MOD</h2>
+        </div>
+        <button id="mods-close-btn" type="button" aria-label="Chiudi menu mod">✕</button>
+      </div>
+      <div class="mods-body">
+        <div id="mods-drop">
+          <div>Trascina qui un file <b>.js</b> oppure selezionalo</div>
+          <button id="mods-load-btn" type="button">CARICA MOD (.JS)</button>
+          <input id="mods-file" type="file" accept=".js,text/javascript,application/javascript" multiple hidden>
+        </div>
+        <div id="mods-message" class="mods-message" role="status" aria-live="polite"></div>
+        <div class="mods-section-title"><span>MOD INTEGRATE</span><strong id="mods-count">0</strong></div>
+        <div id="mods-list"></div>
+      </div>
+      <div class="mods-footer">
+        Ogni mod deve avere nome, descrizione, versione e autore. Le mod restano salvate nel browser.<br>
+        <b>ATTENZIONE:</b> una mod è codice che gira nel gioco: installa solo mod di cui ti fidi. Premi M o ESC per chiudere.
+      </div>
+    </div>
   </div>
 
   <div id="busted-overlay">
@@ -67,7 +108,7 @@
       </div>
       <div class="pause-hint">Premi ESC per riprendere</div>
     </div>
-    <div class="version-label">VERSIONE 5.1 (28/11/2026)</div>
+    <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
   </div>
 
   <div id="hud" style="display:none;">
@@ -104,15 +145,22 @@
       <div class="speed-gauge" aria-hidden="true"><div id="speed-gauge-fill"></div></div>
       <div id="speed-val">0</div>
       <div id="speed-unit">KM/H</div>
+      <div id="nitro-wrap" style="display:none;">
+        <div class="nitro-bar"><div id="nitro-fill"></div></div>
+        <div class="nitro-label">NITRO · W W</div>
+      </div>
+      <div id="wheelie-wrap" style="display:none;">
+        <div class="nitro-bar"><div id="wheelie-fill"></div></div>
+        <div class="nitro-label">IMPENNATA · Q</div>
+      </div>
     </div>
-    <div class="version-label">VERSIONE 5.1 (28/11/2026)</div>
+    <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
     <div id="debug-panel" aria-label="Informazioni debug" style="display:none;">
       <div class="debug-title">DEBUG / LIVE</div>
       <div id="debug-readout"></div>
     </div>
     <div id="toast"></div>
-    <div id="controls-hint">W/S/A/D muovi · SHIFT deriva in auto · Mouse guarda · Tasto destro mira · Tasto sinistro spara · E entra/esci/ruba
-      auto · 1-4 cambia arma</div>
+    <div id="controls-hint">W/S/A/D muovi · SHIFT deriva in auto · C suona il clacson · Q impenna (moto, a velocità max) · W W nitro · 0 mano libera · Tasto sinistro spara/pugno · E entra/esci/trascina il civile · Mouse guarda · Tasto destro mira · 1-5 cambia arma</div>
     <div id="inventory-bar" class="hud-panel" aria-label="Inventario">
         <div class="inventory-slot" data-weapon="pistol" aria-label="Slot 1: Pistola">
           <span class="inventory-number">1</span>
@@ -148,6 +196,8 @@
       <div class="mobile-actions mobile-actions-left">
         <button class="touch-button touch-small" data-touch-key="shift" type="button">CORSA</button>
         <button class="touch-button touch-small" data-touch-action="interact" type="button">E</button>
+        <button id="nitro-touch" class="touch-button touch-small" type="button" style="display:none;">NITRO</button>
+        <button id="wheelie-touch" class="touch-button touch-small" type="button" style="display:none;">IMPENNA</button>
       </div>
       <div class="mobile-actions mobile-actions-right">
         <button class="touch-button touch-small" data-touch-action="weapon-prev" type="button">ARMA -</button>
@@ -160,19 +210,48 @@
     </div>
   </div>
 
+  <button id="workshop-prompt" type="button">APRI OFFICINA (M)</button>
+  <div id="workshop-hud" aria-label="Officina">
+    <aside class="ws-panel">
+      <div class="ws-header">
+        <div>
+          <div class="ws-kicker">STAR GARAGE // OFFICINA</div>
+          <h2 id="ws-vehicle">Veicolo</h2>
+        </div>
+        <div id="ws-money">$ 0</div>
+      </div>
+      <div id="ws-stats"></div>
+      <nav class="ws-tabs">
+        <button type="button" data-tab="paint">VERNICE</button>
+        <button type="button" data-tab="performance">MECCANICA</button>
+        <button type="button" data-tab="style">ESTETICA</button>
+        <button type="button" data-tab="body">CARROZZ.</button>
+      </nav>
+      <div id="ws-body"></div>
+      <div id="ws-message" aria-live="polite"></div>
+      <div class="ws-footer">
+        <button id="ws-repair" type="button" data-action="repair">RIPARA</button>
+        <button id="ws-exit" type="button">ESCI (ESC)</button>
+      </div>
+    </aside>
+  </div>
+
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/state.js"></script>
   <script src="js/input-camera.js"></script>
   <script src="js/world.js"></script>
+  <script src="js/workshop.js"></script>
   <script src="js/vehicles.js"></script>
   <script src="js/actors.js"></script>
+  <script src="js/police-models.js"></script>
   <script src="js/police.js"></script>
   <script src="js/combat.js"></script>
   <script src="js/physics.js"></script>
   <script src="js/init.js"></script>
   <script src="js/main.js"></script>
+  <script src="js/mods.js"></script>
+  <script src="js/trailer.js"></script>
 </body>
 
 </html>
-

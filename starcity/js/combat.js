@@ -1,5 +1,7 @@
 // INPUT
 // ---------------------------------------------------------------------
+const PUNCHES_TO_KILL = 5;
+
 function handleKeyDown(e) {
   const k = e.key.toLowerCase();
   if (k === 'r') {
@@ -13,6 +15,16 @@ function handleKeyDown(e) {
     togglePlayerView();
     return;
   }
+  if (k === 'c') {
+    if (!e.repeat && running && !paused && mode === 'car' && !car.userData.isWrecked) {
+      playVehicleHorn(car.position);
+    }
+    return;
+  }
+  if (k === '0') {
+    if (!e.repeat) switchWeapon('unarmed');
+    return;
+  }
   if (WEAPON_ORDER.includes(WEAPON_ORDER[Number(k) - 1])) {
     switchWeapon(WEAPON_ORDER[Number(k) - 1]);
   }
@@ -20,29 +32,60 @@ function handleKeyDown(e) {
 
 function toggleVehicle() {
   if (mode === 'foot') {
+    let occupied = null, occupiedDist = 5;
+    for (const vehicle of worldVehicles) {
+      const u = vehicle.userData;
+      if (!u.hasDriver || !u.driverMesh || u.driverMesh === player || u.isWrecked ||
+          u.isBike || !u.doors) continue;
+      const d = dist2D(player.position, vehicle.position);
+      if (d < occupiedDist) {occupied = vehicle; occupiedDist = d;}
+    }
+    if (occupied) {
+      if (!occupied.userData.forcedExitPending) forceCivilianExit(occupied);
+      return;
+    }
+
     // cerca il veicolo guidabile più vicino (senza autista vivo dentro)
     let nearest = null, nearestDist = 7;
+    let blockedPoliceNearby = false;
     for (const v of worldVehicles) {
       if (v.userData.hasDriver) continue; // c'è ancora un autista: va ucciso prima
       if (v.userData.isWrecked) continue;
       const d = dist2D(player.position, v.position);
+      if (v.userData.isAbandonedPolice &&
+          (!v.userData.policeSixStarEligible || state.wanted < MAX_STARS)) {
+        if (d < nearestDist) blockedPoliceNearby = true;
+        continue;
+      }
       if (d < nearestDist) {nearest = v; nearestDist = d;}
     }
     if (nearest) {
       const side = getNearSide(nearest, player.position);
       openDoors(nearest, side);
       setTimeout(() => closeDoors(nearest), 500);
+      const earnedSixStars = nearest.userData.policeSixStarEligible;
+      if (earnedSixStars) {
+        state.wanted = MAX_STARS + 1;
+        state.permanentWanted = true;
+        lastCrimeTime = clock.elapsedTime;
+        nearest.userData.policeSixStarEligible = false;
+      }
       car = nearest;
       carDriftVelocity.set(0, 0, 0);
       mode = 'car';
       mountPlayerInVehicle(nearest);
       playVehicleEnterSound();
       document.getElementById('mode-badge').textContent = 'IN AUTO';
-      showToast('Sei salito in auto');
+      showToast(earnedSixStars
+        ? 'Volante rubata! Hai ottenuto 6 stelle permanenti fino all\'arresto.'
+        : 'Sei salito in auto');
     } else {
       // controlla se c'è un'auto con autista ancora vivo nelle vicinanze
       const withDriver = worldVehicles.find(v => v.userData.hasDriver && dist2D(player.position, v.position) < 7);
       if (withDriver) showToast('C\'è un autista a bordo: uccidilo per rubare l\'auto!');
+      else if (blockedPoliceNearby) {
+        showToast('Servono 5 stelle e l\'intera squadra eliminata per rubare la volante.');
+      }
     }
   } else {
     const side = getNearSide(car, player.position.clone());
@@ -52,14 +95,54 @@ function toggleVehicle() {
     mode = 'foot';
     unmountPlayerFromVehicle(car);
     playVehicleExitSound();
-    player.position.set(car.position.x + 2.5, 0, car.position.z);
+    placePlayerBesideVehicle(car, 2.5);
     document.getElementById('mode-badge').textContent = 'A PIEDI';
     showToast('Sei sceso dall\'auto');
   }
   updatePlayerVisibility();
 }
 
+function forceCivilianExit(vehicle) {
+  const driver = vehicle.userData.driverMesh;
+  if (!driver) return;
+  const side = driver.position.x < 0 ? 'left' : 'right';
+  vehicle.userData.forcedExitPending = true;
+  openDoors(vehicle, side);
+  showToast('Stai trascinando fuori il civile...');
+  setTimeout(() => {
+    vehicle.userData.forcedExitPending = false;
+    if (!vehicle.userData.hasDriver || vehicle.userData.driverMesh !== driver || vehicle.userData.isWrecked) {
+      closeDoors(vehicle);
+      return;
+    }
+    ejectCivilianDriver(vehicle, driver);
+    vehicle.userData.hasDriver = false;
+    vehicle.userData.driverMesh = null;
+    setTimeout(() => closeDoors(vehicle), 450);
+    showToast('Civile trascinato fuori dall\'auto');
+  }, 300);
+}
+
+// fa scendere il giocatore in un punto libero, mai dentro un muro
+function placePlayerBesideVehicle(vehicle, distance) {
+  const offsets = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]];
+  for (const reach of [distance, distance + 1.5, distance + 3.5]) {
+    for (const [x, z] of offsets) {
+      const px = vehicle.position.x + x * reach, pz = vehicle.position.z + z * reach;
+      if (!collidesBuilding(px, pz, 0.6)) {
+        player.position.set(px, 0, pz);
+        return;
+      }
+    }
+  }
+  player.position.set(vehicle.position.x, 0, vehicle.position.z);
+}
+
 function fireWeapon() {
+  if (currentWeapon === 'unarmed') {
+    throwPunch();
+    return;
+  }
   const weapon = WEAPONS[currentWeapon];
   if (isReloading) return;
   if (ammo[currentWeapon] <= 0) {
@@ -90,11 +173,60 @@ function fireWeapon() {
     const muzzle = getWeaponMuzzlePosition();
     const points = [muzzle, origin.clone().add(dir.clone().multiplyScalar(weapon.range))];
     const geo = new THREE.BufferGeometry().setFromPoints(points);
-    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({color: 0xffff66}));
+    const material = fireWeapon.tracerMaterial ||
+      (fireWeapon.tracerMaterial = new THREE.LineBasicMaterial({color: 0xffff66}));
+    const line = new THREE.Line(geo, material);
     scene.add(line);
     bullets.push({mesh: line, life: 0.08});
 
     tryHit(origin, dir, weapon);
+  }
+}
+
+function throwPunch() {
+  if (mode !== 'foot' || !player || clock.elapsedTime < (player.userData.nextPunchTime || 0)) return;
+  player.userData.nextPunchTime = clock.elapsedTime + WEAPONS.unarmed.fireDelay;
+  player.userData.punchTimer = 0.34;
+
+  const direction = aimDir.clone().setY(0);
+  if (direction.lengthSq() < 0.01) return;
+  direction.normalize();
+  const origin = player.position.clone();
+  origin.y += 1;
+
+  for (let i = pedestrians.length - 1; i >= 0; i--) {
+    const pedestrian = pedestrians[i];
+    if (pedestrian.mesh.userData.dyingAt) continue;
+    const alreadyDown = pedestrian.mesh.userData.knockdownStartedAt !== undefined;
+    const target = pedestrian.mesh.position.clone();
+    target.y += alreadyDown ? 0.6 : 0.95;
+    if (!hitTest(origin, direction, target, 0.72, 2.3)) continue;
+
+    const userData = pedestrian.mesh.userData;
+    userData.punchHits = (userData.punchHits || 0) + 1;
+    if (!alreadyDown) {
+      const pushedPosition = pedestrian.mesh.position.clone().addScaledVector(direction, 0.25);
+      if (!collidesBuilding(pushedPosition.x, pushedPosition.z, 0.45)) {
+        pedestrian.mesh.position.copy(pushedPosition);
+      }
+      userData.knockdownStartedAt = clock.elapsedTime;
+      userData.knockdownUntil = clock.elapsedTime + 2.5;
+      userData.knockdownDirection = Math.atan2(-direction.x, -direction.z);
+      userData.knockdownRestoreSpeed = pedestrian.speed;
+      pedestrian.speed = 0;
+    }
+
+    if (userData.punchHits === 1) {
+      addWanted(1);
+    }
+    if (userData.punchHits >= PUNCHES_TO_KILL) {
+      userData.dyingAt = clock.elapsedTime + 1.1;
+      showToast('Il civile è gravemente ferito');
+    } else {
+      const crimeNotice = userData.punchHits === 1 ? ' · +ricercato' : '';
+      showToast(`Pugno ${userData.punchHits}/${PUNCHES_TO_KILL}${crimeNotice}`);
+    }
+    return;
   }
 }
 
@@ -182,8 +314,10 @@ function createExplosionEffect(position) {
     new THREE.SphereGeometry(0.7, 16, 10),
     new THREE.MeshBasicMaterial({color: 0xff6a24, transparent: true, opacity: 0.8, wireframe: true})
   );
-  const light = new THREE.PointLight(0xff5a22, 3.5, 16);
-  group.add(sphere, light);
+  // il lampo di luce solo in qualità alta: aggiungere una luce causa uno scatto
+  const light = getGraphicsSettings().effectLights ? new THREE.PointLight(0xff5a22, 3.5, 16) : null;
+  group.add(sphere);
+  if (light) group.add(light);
   group.position.copy(position);
   scene.add(group);
   explosionEffects.push({group, age: 0, sphere, light});
@@ -205,6 +339,11 @@ function createEnvironmentDamageMark(position, radius) {
   crater.position.set(position.x, 0, position.z);
   scene.add(crater);
   environmentDamageMarks.push(crater);
+  if (environmentDamageMarks.length > 15) {   // limite ai crateri accumulati
+    const oldest = environmentDamageMarks.shift();
+    scene.remove(oldest);
+    disposeObjectResources(oldest);
+  }
 }
 
 function destroyStructureAt(position, radius) {
@@ -301,6 +440,7 @@ function explodeDynamite(position) {
       if (dist2D(position, officer.mesh.position) > explosionRadius) return true;
       spawnDeathAnimation(officer.mesh);
       scene.remove(officer.mesh);
+      recordOfficerKill(unit);
       return false;
     });
   });
@@ -320,7 +460,7 @@ function updateExplosionEffects(dt) {
     const progress = Math.min(1, effect.age / 0.7);
     effect.sphere.scale.setScalar(1 + progress * 8);
     effect.sphere.material.opacity = 0.8 * (1 - progress);
-    effect.light.intensity = 3.5 * (1 - progress);
+    if (effect.light) effect.light.intensity = 3.5 * (1 - progress);
     if (progress >= 1) {
       scene.remove(effect.group);
       disposeObjectResources(effect.group);
@@ -393,6 +533,7 @@ function tryHit(origin, dir, weapon) {
         spawnDeathAnimation(off.mesh);
         scene.remove(off.mesh);
         unit.officers.splice(oi, 1);
+        recordOfficerKill(unit);
         addWanted(weapon.copWanted);
         playKillSound();
         showToast('Agente neutralizzato!');
@@ -416,7 +557,7 @@ function tryHit(origin, dir, weapon) {
       const now = clock.elapsedTime;
       if (now - lastArmorToast > 1.2) {
         lastArmorToast = now;
-        showToast('L\'auto della polizia è blindata! Aspetta che scendano gli agenti e falli fuori.');
+        showToast('L\'auto della paolozia è blindata! Aspetta che scendano gli agenti e falli fuori.');
       }
       return;
     }
@@ -438,6 +579,11 @@ function hitTest(origin, dir, targetPos, radius, maxRange) {
 }
 
 function addWanted(n) {
+  if (state.permanentWanted) {
+    state.wanted = MAX_STARS + 1;
+    lastCrimeTime = clock.elapsedTime;
+    return;
+  }
   state.wanted = Math.min(MAX_STARS, state.wanted + n);
   lastCrimeTime = clock.elapsedTime;
 }

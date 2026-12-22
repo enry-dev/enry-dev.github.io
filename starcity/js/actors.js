@@ -315,7 +315,14 @@ function animateHumanoid(group, movement, dt) {
     if (part) part.rotation[axis] += (target - part.rotation[axis]) * blend;
   };
 
-  const aimingPlayer = group === player && typeof aiming !== 'undefined' && aiming;
+  if (group === player && group.userData.punchTimer > 0) {
+    group.userData.punchTimer = Math.max(0, group.userData.punchTimer - dt);
+  }
+  const punchProgress = group === player ? 1 - (group.userData.punchTimer || 0) / 0.34 : 0;
+  const punchPower = Math.max(0, 1 - Math.abs(punchProgress * 2 - 1));
+  const punchingPlayer = group === player && currentWeapon === 'unarmed' && punchPower > 0;
+  const aimingPlayer = group === player && currentWeapon !== 'unarmed' &&
+    typeof aiming !== 'undefined' && aiming;
   const civilianPose = group.userData.isCivilian && !aimingPlayer;
 
   ease(limbs.leftLeg, swing);
@@ -324,10 +331,12 @@ function animateHumanoid(group, movement, dt) {
   ease(limbs.leftKnee, walking ? Math.max(0, -Math.cos(phase)) * stride * 1.5 : 0);
   ease(limbs.rightKnee, walking ? Math.max(0, Math.cos(phase)) * stride * 1.5 : 0);
 
-  ease(limbs.leftArm, aimingPlayer ? -0.68 : civilianPose ? -swing * 0.75 : -0.58);
+  ease(limbs.leftArm, punchingPlayer ? -1.2 - punchPower * 0.55 :
+    aimingPlayer ? -0.68 : civilianPose ? -swing * 0.75 : -0.58);
   ease(limbs.rightArm, aimingPlayer ? -0.68 : civilianPose ? swing * 0.75 : -swing * 0.45);
   // il braccio con l'arma resta teso (la mira non cambia)
-  ease(limbs.leftElbow, civilianPose ? -0.2 - Math.max(0, swing) * 0.5 : 0);
+  ease(limbs.leftElbow, punchingPlayer ? -0.2 - punchPower * 0.25 :
+    civilianPose ? -0.2 - Math.max(0, swing) * 0.5 : 0);
   ease(limbs.rightElbow, aimingPlayer ? 0 : -0.2 - (walking ? Math.max(0, -swing) * 0.5 : 0));
 
   if (group === player) ease(limbs.rightArm, aimingPlayer ? -0.42 : -0.12, 'z');
@@ -647,6 +656,10 @@ function updatePlayerWeaponMesh() {
   if (!player) return;
   if (player.userData.weaponMesh && player.userData.weaponMesh.parent) {
     player.userData.weaponMesh.parent.remove(player.userData.weaponMesh);
+  }
+  if (currentWeapon === 'unarmed') {
+    player.userData.weaponMesh = null;
+    return;
   }
   player.userData.weaponMesh = createPlayerWeaponMesh(currentWeapon);
   const leftHand = player.userData.limbs && player.userData.limbs.leftHand;

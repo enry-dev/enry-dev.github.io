@@ -84,7 +84,7 @@
 
 .ws-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
 }
 
@@ -92,7 +92,7 @@
   padding: 9px 2px;
   background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.3);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -303,4 +303,83 @@ body.workshop-open #hud {
   #ws-message {
     margin-bottom: 4px;
   }
+}
+
+/* =====================================================================
+   NOTE DEL MENU E BARRA NITRO
+   ===================================================================== */
+.ws-note {
+  margin: 8px 0;
+  font-size: 11px;
+  line-height: 1.4;
+  opacity: 0.7;
+}
+
+#nitro-wrap,
+#wheelie-wrap {
+  margin-top: 8px;
+}
+
+#nitro-wrap .nitro-bar,
+#wheelie-wrap .nitro-bar {
+  height: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  overflow: hidden;
+}
+
+#nitro-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #1f8bff, #4dd2ff);
+  transition: width 0.12s linear;
+}
+
+#nitro-wrap .nitro-label,
+#wheelie-wrap .nitro-label {
+  margin-top: 3px;
+  font-size: 9px;
+  letter-spacing: 1.5px;
+  color: #4dd2ff;
+}
+
+#nitro-wrap.is-active .nitro-bar {
+  border-color: #4dd2ff;
+  box-shadow: 0 0 10px rgba(77, 210, 255, 0.8);
+}
+
+#nitro-wrap.is-active #nitro-fill {
+  background: linear-gradient(90deg, #ff8a1f, #ffe08a);
+}
+
+#nitro-wrap.is-empty .nitro-label {
+  color: #ff6a5a;
+}
+
+
+/* barra impennata: stessa posizione e stile della barra nitro */
+#wheelie-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #a24dff, #ff6fb0);
+  transition: width 0.12s linear;
+}
+
+#wheelie-wrap.is-active .nitro-bar {
+  border-color: #ff6fb0;
+  box-shadow: 0 0 10px rgba(255, 111, 176, 0.8);
+}
+
+#wheelie-wrap .nitro-label {
+  color: #ff6fb0;
+}
+
+#wheelie-wrap.is-empty .nitro-label {
+  color: #ff6a5a;
+}
+
+
+/* impennata non ancora disponibile: serve la velocità massima */
+#wheelie-wrap.is-wait {
+  opacity: 0.55;
 }

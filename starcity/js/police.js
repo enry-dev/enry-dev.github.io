@@ -1,36 +1,11 @@
 // POLICE
 // ---------------------------------------------------------------------
+// i modelli (volante, agenti, elicottero) sono in police-models.js
+let nextPoliceSpawnTime = 0;
+let policeHelicopterModel = null;
+
 function spawnPoliceCar(candidateFactory = null) {
-  const g = new THREE.Group();
-  const bw = 2.2, bh = 0.9, bl = 4.4;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bl), new THREE.MeshStandardMaterial({color: 0x0a0a2a}));
-  body.position.y = 0.75; body.castShadow = true;
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.3, 1.2), new THREE.MeshStandardMaterial({color: 0xffffff}));
-  stripe.position.y = 0.75;
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.25, 0.5), new THREE.MeshStandardMaterial({color: 0x222222}));
-  bar.position.set(0, 1.35, 0);
-  const lightL = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.2, 0.4), new THREE.MeshBasicMaterial({color: 0xff0000}));
-  lightL.position.set(-0.3, 1.5, 0);
-  const lightR = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.2, 0.4), new THREE.MeshBasicMaterial({color: 0x0033ff}));
-  lightR.position.set(0.3, 1.5, 0);
-  g.add(body, stripe, bar, lightL, lightR);
-  g.userData.lightL = lightL; g.userData.lightR = lightR; g.userData.blink = 0;
-  addVehicleHeadlights(g);
-
-  const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.4, 14);
-  const wheelMat = new THREE.MeshStandardMaterial({color: 0x0a0a0a});
-  [[-1.05, 0.42, 1.4], [1.05, 0.42, 1.4], [-1.05, 0.42, -1.4], [1.05, 0.42, -1.4]].forEach(p => {
-    const w = new THREE.Mesh(wheelGeo, wheelMat);
-    w.rotation.z = Math.PI / 2;
-    w.position.set(p[0], p[1], p[2]);
-    w.castShadow = true;
-    g.add(w);
-  });
-
-  // portiere della volante
-  const doors = createDoors(bw, bh, bl, 0x0a0a2a);
-  g.add(doors.left.pivot, doors.right.pivot);
-  g.userData.doors = doors;
+  const g = PoliceModels.createCar();
 
   // velocità residua da urto, usata dalla fisica delle collisioni fra veicoli
   g.userData.vx = 0;
@@ -39,6 +14,16 @@ function spawnPoliceCar(candidateFactory = null) {
   // danno alla carrozzeria (0=integra, 100=distrutta): più è alto, più il veicolo va lento
   g.userData.speedMult = 1;
   g.userData.collisionCooldown = 0;
+  g.userData.vehicleType = 'police';
+  g.userData.isPolice = true;
+  g.userData.hasDriver = false;
+  g.userData.driverMesh = null;
+  g.userData.seat = {x: -0.4, y: -0.18, z: 0.3, s: 0.9};
+  g.userData.cabinFloorY = 0.3;
+  g.userData.cabinRoofY = 1.8;
+  g.userData.collisionRadius = 2.2;
+  g.userData.commandMaxKmh = 120;
+  g.userData.health = 100;
 
   const spawn = findSafeVehiclePosition(g, candidateFactory || (attempt => {
     const parkingSlot = policeCars.length + attempt;
@@ -57,38 +42,16 @@ function spawnPoliceCar(candidateFactory = null) {
   policeCars.push({mesh: g, speed: POLICE_BASE_MAX_SPEED, state: 'chasing', exitTimer: 0, officers: [], returnedCount: 0});
 }
 
+// con 4 o più stelle scende il reparto speciale
 function createOfficerMesh() {
-  const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({color: 0x162a5c});
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 1.1, 8), mat);
-  body.position.y = 0.9; body.castShadow = true;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), new THREE.MeshStandardMaterial({color: 0xffd9b3}));
-  head.position.y = 1.65;
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.12, 8), new THREE.MeshStandardMaterial({color: 0x0a0a0a}));
-  cap.position.y = 1.85;
-  g.add(body, head, cap);
-  addHumanoidLimbs(g, mat, 1.1);
-  addSimpleFace(g, 1.65, 1);
-  const gun = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.4), new THREE.MeshStandardMaterial({color: 0x222222}));
-  gun.position.set(0.34, 1.03, 0.28);
-  g.add(gun);
-
-  if (Math.random() < 0.5 && g.userData.limbs.leftHand) {
-    const baton = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.045, 0.055, 0.62, 8),
-      new THREE.MeshStandardMaterial({color: 0x111111, metalness: 0.35, roughness: 0.55})
-    );
-    baton.rotation.x = Math.PI / 2;
-    baton.position.set(0, -0.03, 0.2);
-    baton.castShadow = true;
-    g.userData.limbs.leftHand.add(baton);
-    g.userData.baton = baton;
-  }
-  return g;
+  return PoliceModels.createOfficer(state.wanted >= 4);
 }
 
 function deployOfficers(unit) {
   const officersCount = getPoliceProfile().officers;
+  unit.officersDeployed = officersCount;
+  unit.officersKilled = 0;
+  unit.returnedCount = 0;
   for (let i = 0; i < officersCount; i++) {
     const mesh = createOfficerMesh();
     const side = i === 0 ? -1 : 1;
@@ -96,462 +59,25 @@ function deployOfficers(unit) {
     scene.add(mesh);
     unit.officers.push({mesh, speed: getPoliceProfile().officerSpeed + Math.random() * 0.6, returning: false});
   }
-  showToast('La polizia scende dall\'auto!');
+  showToast('La paolozia scende dall\'auto!');
+}
+
+function recordOfficerKill(unit) {
+  unit.officersKilled = (unit.officersKilled || 0) + 1;
+  if (unit.officersKilled >= unit.officersDeployed && state.wanted >= MAX_STARS) {
+    unit.squadKilledAtFiveStars = true;
+  }
 }
 
 function removePoliceUnit(unit) {
   scene.remove(unit.mesh);
   unit.officers.forEach(o => scene.remove(o.mesh));
+  disposeVehicle(unit.mesh);
 }
 
 function spawnPoliceHelicopter() {
-  const helicopter = new THREE.Group();
-
-  // ================================================================
-  // MATERIALI
-  // ================================================================
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0x182338,
-    roughness: 0.42,
-    metalness: 0.25
-  });
-
-  const bodyDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x0b101b,
-    roughness: 0.5,
-    metalness: 0.2
-  });
-
-  const blackMat = new THREE.MeshStandardMaterial({
-    color: 0x050608,
-    roughness: 0.65
-  });
-
-  const metalMat = new THREE.MeshStandardMaterial({
-    color: 0x6b7280,
-    roughness: 0.3,
-    metalness: 0.85
-  });
-
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x173d4c,
-    roughness: 0.08,
-    metalness: 0.15,
-    transparent: true,
-    opacity: 0.58,
-    transmission: 0.12,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08
-  });
-
-  const rotorMat = new THREE.MeshStandardMaterial({
-    color: 0x101216,
-    roughness: 0.55,
-    metalness: 0.3
-  });
-
-  const whiteMat = new THREE.MeshStandardMaterial({
-    color: 0xe8edf5,
-    roughness: 0.35,
-    metalness: 0.05
-  });
-
-  // ================================================================
-  // FUSOLIERA
-  // Niente sfera: corpo costruito con sezioni cilindriche
-  // ================================================================
-  const fuselage = new THREE.Group();
-
-  // corpo centrale
-  const mainBody = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.28, 1.08, 3.8, 16, 1),
-    bodyMat
-  );
-
-  mainBody.rotation.x = Math.PI / 2;
-  mainBody.position.set(0, 0, 0);
-
-  mainBody.castShadow = true;
-  mainBody.receiveShadow = true;
-
-  fuselage.add(mainBody);
-
-  // parte inferiore
-  const belly = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.02, 0.82, 2.8, 16),
-    bodyDarkMat
-  );
-
-  belly.rotation.x = Math.PI / 2;
-  belly.position.set(0, -0.55, 0.05);
-
-  belly.castShadow = true;
-
-  fuselage.add(belly);
-
-  // ================================================================
-  // MUSO
-  // ================================================================
-  const nose = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.95, 1.28, 1.65, 16),
-    bodyMat
-  );
-
-  nose.rotation.x = Math.PI / 2;
-  nose.position.set(0, 0.03, 2.45);
-
-  nose.castShadow = true;
-
-  fuselage.add(nose);
-
-  // punta del muso più affusolata
-  const noseTip = new THREE.Mesh(
-    new THREE.ConeGeometry(0.82, 0.9, 16),
-    bodyMat
-  );
-
-  noseTip.rotation.x = -Math.PI / 2;
-  noseTip.position.set(0, 0.03, 3.25);
-
-  noseTip.castShadow = true;
-
-  fuselage.add(noseTip);
-
-  // ================================================================
-  // CABINA
-  // ================================================================
-  const cockpit = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.92, 1.08, 1.7, 16),
-    glassMat
-  );
-
-  cockpit.rotation.x = Math.PI / 2;
-  cockpit.position.set(0, 0.38, 2.15);
-
-  fuselage.add(cockpit);
-
-  // parabrezza frontale
-  const windshield = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.78, 0.92, 0.12, 16),
-    glassMat
-  );
-
-  windshield.rotation.x = Math.PI / 2;
-  windshield.position.set(0, 0.38, 3.0);
-
-  fuselage.add(windshield);
-
-  // montante centrale del parabrezza
-  const windshieldBar = new THREE.Mesh(
-    new THREE.BoxGeometry(0.075, 0.9, 0.12),
-    blackMat
-  );
-
-  windshieldBar.position.set(0, 0.4, 3.04);
-
-  fuselage.add(windshieldBar);
-
-  // ================================================================
-  // FINESTRINI LATERALI
-  // ================================================================
-  const sideWindowL = new THREE.Mesh(
-    new THREE.BoxGeometry(0.05, 0.82, 1.35),
-    glassMat
-  );
-
-  sideWindowL.position.set(-1.18, 0.38, 1.9);
-  sideWindowL.rotation.y = 0.05;
-
-  const sideWindowR = sideWindowL.clone();
-  sideWindowR.position.x = 1.18;
-
-  fuselage.add(sideWindowL, sideWindowR);
-
-  // ================================================================
-  // PORTIERE
-  // ================================================================
-  const doorL = new THREE.Mesh(
-    new THREE.BoxGeometry(0.045, 1.25, 1.45),
-    bodyMat
-  );
-
-  doorL.position.set(-1.27, -0.05, 0.55);
-  doorL.rotation.y = 0.04;
-
-  const doorR = doorL.clone();
-  doorR.position.x = 1.27;
-
-  fuselage.add(doorL, doorR);
-
-  // maniglie
-  const handleMat = new THREE.MeshStandardMaterial({
-    color: 0x777c85,
-    metalness: 0.8,
-    roughness: 0.25
-  });
-
-  const handleL = new THREE.Mesh(
-    new THREE.BoxGeometry(0.05, 0.08, 0.28),
-    handleMat
-  );
-
-  handleL.position.set(-1.31, 0.12, 0.65);
-
-  const handleR = handleL.clone();
-  handleR.position.x = 1.31;
-
-  fuselage.add(handleL, handleR);
-
-  // ================================================================
-  // STRISCIA BIANCA POLIZIA
-  // ================================================================
-  const stripe = new THREE.Mesh(
-    new THREE.BoxGeometry(2.62, 0.16, 2.7),
-    whiteMat
-  );
-
-  stripe.position.set(0, 0.03, 0.2);
-
-  fuselage.add(stripe);
-
-  // fascia scura sopra la livrea
-  const stripeDark = new THREE.Mesh(
-    new THREE.BoxGeometry(2.65, 0.11, 1.7),
-    bodyDarkMat
-  );
-
-  stripeDark.position.set(0, 0.58, 0.25);
-
-  fuselage.add(stripeDark);
-
-  // ================================================================
-  // CODA
-  // ================================================================
-  const tailBase = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.78, 0.48, 1.6, 14),
-    bodyMat
-  );
-
-  tailBase.rotation.x = Math.PI / 2;
-  tailBase.position.set(0, 0.05, -2.55);
-
-  fuselage.add(tailBase);
-
-  const tailBoom = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.42, 0.13, 5.0, 12),
-    bodyMat
-  );
-
-  tailBoom.rotation.x = Math.PI / 2;
-  tailBoom.position.set(0, 0.18, -5.35);
-
-  tailBoom.castShadow = true;
-
-  fuselage.add(tailBoom);
-
-  // ================================================================
-  // PINNA VERTICALE
-  // ================================================================
-  const fin = new THREE.Mesh(
-    new THREE.BoxGeometry(0.16, 1.45, 1.25),
-    bodyMat
-  );
-
-  fin.position.set(0, 0.85, -7.45);
-  fin.rotation.x = -0.25;
-
-  fuselage.add(fin);
-
-  // ================================================================
-  // STABILIZZATORE ORIZZONTALE
-  // ================================================================
-  const stabilizer = new THREE.Mesh(
-    new THREE.BoxGeometry(2.25, 0.1, 0.55),
-    bodyMat
-  );
-
-  stabilizer.position.set(0, 0.55, -6.9);
-
-  fuselage.add(stabilizer);
-
-  helicopter.add(fuselage);
-
-  // ================================================================
-  // ALBERO DEL ROTORE
-  // ================================================================
-  const mast = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.13, 0.16, 0.95, 12),
-    metalMat
-  );
-
-  mast.position.y = 1.35;
-
-  helicopter.add(mast);
-
-  // supporto superiore
-  const rotorHub = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.22, 0.22, 0.18, 12),
-    metalMat
-  );
-
-  rotorHub.position.y = 1.86;
-
-  helicopter.add(rotorHub);
-
-  // ================================================================
-  // ROTORE PRINCIPALE
-  // ================================================================
-  const rotor = new THREE.Group();
-  rotor.position.y = 1.96;
-
-  for (let i = 0; i < 4; i++) {
-    const blade = new THREE.Mesh(
-      new THREE.BoxGeometry(0.16, 0.055, 5.0),
-      rotorMat
-    );
-
-    blade.position.z = 2.5;
-    blade.rotation.y = i * Math.PI / 2;
-
-    blade.castShadow = true;
-
-    rotor.add(blade);
-  }
-
-  helicopter.add(rotor);
-
-  // ================================================================
-  // ROTORE DI CODA
-  // ================================================================
-  const tailRotor = new THREE.Group();
-
-  tailRotor.position.set(0, 0.48, -7.72);
-
-  const tailRotorHub = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.14, 0.25, 12),
-    metalMat
-  );
-
-  tailRotorHub.rotation.z = Math.PI / 2;
-
-  tailRotor.add(tailRotorHub);
-
-  for (let i = 0; i < 4; i++) {
-    const blade = new THREE.Mesh(
-      new THREE.BoxGeometry(0.07, 1.1, 0.12),
-      rotorMat
-    );
-
-    blade.position.y = 0.55;
-    blade.rotation.z = i * Math.PI / 2;
-
-    tailRotor.add(blade);
-  }
-
-  helicopter.add(tailRotor);
-
-  // ================================================================
-  // PATTINI
-  // ================================================================
-  function createSkid(x) {
-    const skid = new THREE.Group();
-
-    const rail = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.075, 0.075, 4.0, 10),
-      metalMat
-    );
-
-    rail.rotation.x = Math.PI / 2;
-    rail.position.z = 0;
-
-    skid.add(rail);
-
-    [-1.25, 0, 1.25].forEach(z => {
-      const support = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.055, 0.055, 0.8, 8),
-        metalMat
-      );
-
-      support.position.set(0, 0.3, z);
-      support.rotation.z = x < 0 ? -0.15 : 0.15;
-
-      skid.add(support);
-    });
-
-    skid.position.set(x, -1.05, 0);
-
-    return skid;
-  }
-
-  helicopter.add(
-    createSkid(-0.92),
-    createSkid(0.92)
-  );
-
-  // ================================================================
-  // LUCI POLIZIA
-  // ================================================================
-  const beaconRed = new THREE.Mesh(
-    new THREE.SphereGeometry(0.16, 12, 8),
-    new THREE.MeshBasicMaterial({
-      color: 0xff1111
-    })
-  );
-
-  beaconRed.position.set(-0.62, 0.55, 0.8);
-
-  const beaconBlue = new THREE.Mesh(
-    new THREE.SphereGeometry(0.16, 12, 8),
-    new THREE.MeshBasicMaterial({
-      color: 0x2266ff
-    })
-  );
-
-  beaconBlue.position.set(0.62, 0.55, 0.8);
-
-  helicopter.add(beaconRed, beaconBlue);
-
-  // ================================================================
-  // FARO DI RICERCA
-  // ================================================================
-  const searchLight = new THREE.SpotLight(
-    0xffffff,
-    5,
-    50,
-    Math.PI / 8,
-    0.5,
-    1
-  );
-
-  searchLight.position.set(0, -0.45, 1.7);
-  searchLight.target.position.set(0, -20, 1.7);
-
-  helicopter.add(searchLight);
-  helicopter.add(searchLight.target);
-
-  const searchBulb = new THREE.Mesh(
-    new THREE.SphereGeometry(0.12, 10, 8),
-    new THREE.MeshBasicMaterial({
-      color: 0xffffff
-    })
-  );
-
-  searchBulb.position.set(0, -0.5, 1.7);
-
-  helicopter.add(searchBulb);
-
-  // ================================================================
-  // DATI UTILIZZATI DAL RESTO DEL GIOCO
-  // ================================================================
-  helicopter.userData.rotor = rotor;
-  helicopter.userData.tailRotor = tailRotor;
-
-  helicopter.userData.beaconRed = beaconRed;
-  helicopter.userData.beaconBlue = beaconBlue;
-
-  helicopter.userData.searchLight = searchLight;
-
-  helicopter.userData.blink = 0;
+  // il modello viene costruito una volta sola e poi riutilizzato
+  const helicopter = policeHelicopterModel || (policeHelicopterModel = PoliceModels.createHelicopter());
 
   // ================================================================
   // SPAWN
@@ -598,7 +124,7 @@ function updatePoliceHelicopters(dt) {
     helicopter.position.z += Math.cos(helicopter.rotation.y) * speed * dt;
     helicopter.position.y = 25 + Math.sin(clock.elapsedTime * 1.8) * 1.2;
     helicopter.userData.rotor.rotation.y += dt * 24;
-    helicopter.userData.tailRotor.rotation.z += dt * 32;
+    helicopter.userData.tailRotor.rotation.x += dt * 32;
 
     helicopter.userData.blink += dt * 8;
 
@@ -608,6 +134,11 @@ function updatePoliceHelicopters(dt) {
     helicopter.userData.beaconBlue.visible = !on;
 
     helicopter.userData.searchLight.intensity = on ? 5 : 1;
+    helicopter.userData.searchLight.visible = graphicsQuality !== 'low';
+    // fascio visibile dal faro fino a terra, solo al buio
+    const beam = helicopter.userData.beam;
+    beam.visible = graphicsQuality !== 'low' && Math.sin(dayTime * Math.PI * 2) < 0.3;
+    beam.scale.y = Math.max(1, helicopter.position.y - 1.4);
   });
 }
 
@@ -662,7 +193,28 @@ function getPoliceInterceptPoint() {
   };
 }
 
+// anima ruote e carrozzeria delle volanti in base allo spostamento reale
+function updatePoliceCarMotion(dt) {
+  if (dt <= 0) return;
+  policeCars.forEach(unit => {
+    const m = unit.mesh;
+    // a bordo: tutta la squadra in marcia, solo chi è già risalito durante un fermo
+    const aboard = m.userData.isWrecked ? 0
+      : unit.state === 'busting' ? unit.returnedCount : getPoliceProfile().officers;
+    PoliceModels.setCrew(m, aboard, state.wanted >= 4);
+    const last = unit.lastPose || (unit.lastPose = {x: m.position.x, z: m.position.z, rot: m.rotation.y, speed: 0});
+    const speed = ((m.position.x - last.x) * Math.sin(m.rotation.y) +
+      (m.position.z - last.z) * Math.cos(m.rotation.y)) / dt;
+    let turn = m.rotation.y - last.rot;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn)) / dt;
+    const clamped = Math.max(-40, Math.min(40, speed));
+    updateVehicleDynamics(m, dt, clamped, Math.max(-1, Math.min(1, turn * 0.7)), (clamped - last.speed) / dt);
+    last.x = m.position.x; last.z = m.position.z; last.rot = m.rotation.y; last.speed = clamped;
+  });
+}
+
 function updatePolice(dt) {
+  updatePoliceCarMotion(dt);
   const target = mode === 'car' ? car.position : player.position;
   const profile = getPoliceProfile();
 
@@ -672,8 +224,11 @@ function updatePolice(dt) {
   const desired = state.wanted > 0 ? profile.maxUnits : 0;
   let activeCount = policeCars.filter(p => p.state !== 'patrol').length;
 
-  if (activeCount < desired) {
+  if (activeCount < desired && clock.elapsedTime >= nextPoliceSpawnTime) {
+    const before = policeCars.length;
     spawnPoliceCar();
+    // se non c'è spazio, riprova tra un secondo invece che a ogni fotogramma
+    if (policeCars.length === before) nextPoliceSpawnTime = clock.elapsedTime + 1;
     activeCount = policeCars.filter(p => p.state !== 'patrol').length;
   }
 
@@ -829,6 +384,17 @@ function updatePolice(dt) {
           p.state = 'chasing';
           p.returnedCount = 0;
           closeDoors(m);
+        } else if (p.officersDeployed > 0 && p.officersKilled >= p.officersDeployed) {
+          m.userData.crew.forEach(officer => {officer.visible = false;});
+          m.userData.lightL.material.color.setHex(0x330000);
+          m.userData.lightR.material.color.setHex(0x000033);
+          m.userData.isAbandonedPolice = true;
+          m.userData.policeSixStarEligible = p.squadKilledAtFiveStars === true;
+          worldVehicles.push(m);
+          policeCars.splice(ui, 1);
+          if (m.userData.policeSixStarEligible) {
+            showToast('Squadra eliminata! Ruba la volante per ottenere 6 stelle.');
+          }
         } else {
           // nessun agente è sopravvissuto: l'auto abbandonata se ne va
           removePoliceUnit(p);

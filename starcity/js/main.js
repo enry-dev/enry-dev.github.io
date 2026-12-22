@@ -8,11 +8,9 @@ const nearbyHeadlightVehicles = [];
 // acceso contemporaneamente. Tenerlo basso (4-6) perché ogni luce attiva ha
 // un costo per-pixel; oltre le ~8-10 su hardware modesto si può ricominciare
 // a percepire lag. Le ombre restano disattivate apposta (vedi sotto).
-const MAX_ACTIVE_HEADLIGHTS = 5;
-const LOW_PERF_MOBILE = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 900;
+const LOW_PERF_MOBILE = window.matchMedia('(pointer: coarse)').matches;
 const HUD_UPDATE_INTERVAL = 1 / 30;
 const DAY_NIGHT_CYCLE_SECONDS = 240;
-let headlightsWarmed = false;
 const driftSmokeParticles = [];
 const DRIFT_SMOKE_POOL_SIZE = LOW_PERF_MOBILE ? 36 : 84;
 let driftSmokeTexture = null;
@@ -57,6 +55,12 @@ function getDisplayedSpeedKmh(speedValue, vehicleType) {
 }
 
 function getVehicleDisplayMaxKmh(vehicle) {
+  // include il motore potenziato comprato in officina
+  // senza il boost temporaneo del nitro
+  return Math.round(getVehicleStockMaxKmh(vehicle) * Workshop.getPerformance(vehicle, false).speed);
+}
+
+function getVehicleStockMaxKmh(vehicle) {
   if (!vehicle || !vehicle.userData) return 130;
   if (Number.isFinite(vehicle.userData.commandMaxKmh)) return vehicle.userData.commandMaxKmh;
   if (vehicle.userData.isBike) return Math.round(130 * (vehicle.userData.topSpeedMult || 1));
@@ -72,7 +76,7 @@ function getVehicleDisplayMaxKmh(vehicle) {
 // veicolo, OGNI frame (fino a 60 volte al secondo). Ora:
 // 1) il colore dei fari (bulb) si aggiorna solo quando cambia giorno/notte
 // 2) la selezione dei veicoli vicini + il sort vengono throttlati
-let cachedIsNight = null;
+let lastActiveHeadlights = null;
 let headlightUpdateTimer = 0;
 const HEADLIGHT_UPDATE_INTERVAL = 0.15; // ricalcola ~6-7 volte al secondo invece di 60
 
@@ -100,12 +104,14 @@ function updateCar(dt) {
   // più la carrozzeria è ammaccata, più il motore rende poco: accelerazione,
   // velocità massima e retromarcia scendono tutte in base al danno accumulato
   const dmgFactor = vehicleSpeedMult(car);
-  const accel = accelBase * dmgFactor;
-  const maxSpeed = Number.isFinite(car.userData.commandMaxKmh)
-    ? car.userData.commandMaxKmh / getVehicleDisplaySpeedFactor(vehicleType) * dmgFactor
-    : maxBaseSpeed * dmgFactor;
+  const perf = Workshop.getPerformance(car); // modifiche comprate in officina
+  const accel = accelBase * dmgFactor * perf.accel;
+  const maxSpeed = (Number.isFinite(car.userData.commandMaxKmh)
+    ? car.userData.commandMaxKmh / getVehicleDisplaySpeedFactor(vehicleType)
+    : maxBaseSpeed) * dmgFactor * perf.speed;
   const reverseMax = reverseBase * dmgFactor;
-  const brakeForce = baseBrakeForce;
+  const brakeForce = baseBrakeForce * perf.brake;
+  car.userData.maxSpeedNow = maxSpeed; // usata dall'officina: l'impennata richiede la velocità massima
 
   if (keys['w']) carSpeed += accel * touchMoveIntensity * dt;
   else if (keys['s']) carSpeed -= brakeForce * touchMoveIntensity * dt;
@@ -116,18 +122,20 @@ function updateCar(dt) {
     if (keys[' ']) car.position.y = Math.min(100, car.position.y + 12 * dt);
     else if (keys['shift']) car.position.y = Math.max(0, car.position.y - 12 * dt);
   } else if (keys[' ']) {
-    carSpeed *= Math.pow(0.9, dt * 60);
+    carSpeed *= Math.pow(0.9, dt * 60 * perf.brake);
   }
   setVehicleBrakeLights(
     car,
     (keys['s'] && !keys['w']) || (!isFlying && keys[' '])
   );
 
-  carSpeed = Math.max(reverseMax, Math.min(maxSpeed, carSpeed));
+  // dopo il nitro la velocità in eccesso cala gradualmente invece di tagliarsi di colpo
+  if (perf.coast && carSpeed > maxSpeed) carSpeed = Math.max(maxSpeed, carSpeed - (22 + accel) * dt);
+  else carSpeed = Math.max(reverseMax, Math.min(maxSpeed, carSpeed));
 
   const speedFactor = Math.min(1, Math.abs(carSpeed) / 8);
-  if (keys['a']) car.rotation.y += turnRate * dt * speedFactor;
-  if (keys['d']) car.rotation.y -= turnRate * dt * speedFactor;
+  if (keys['a']) car.rotation.y += turnRate * perf.turn * dt * speedFactor;
+  if (keys['d']) car.rotation.y -= turnRate * perf.turn * dt * speedFactor;
 
   const steerInput = (keys['a'] ? 1 : 0) - (keys['d'] ? 1 : 0);
   if (isFlying) {
@@ -139,7 +147,7 @@ function updateCar(dt) {
       carDriftVelocity.addScaledVector(carSideScratch, lateralAcceleration * dt);
     }
 
-    const tireGrip = keys['shift'] ? 0.8 : 4.5;
+    const tireGrip = (keys['shift'] ? 0.8 : 4.5) * perf.grip;
     carDriftVelocity.multiplyScalar(Math.exp(-tireGrip * dt));
     const maxDriftSpeed = 36;
     if (carDriftVelocity.length() > maxDriftSpeed) {
@@ -284,9 +292,7 @@ function emitDriftSmoke(dt) {
   if (rearWheels.length === 0) return;
 
   const interval = 0.09 - intensity * 0.06;
-  const activeLimit = graphicsQuality === 'low'
-    ? Math.min(36, DRIFT_SMOKE_POOL_SIZE)
-    : graphicsQuality === 'medium' ? Math.min(60, DRIFT_SMOKE_POOL_SIZE) : DRIFT_SMOKE_POOL_SIZE;
+  const activeLimit = Math.min(getGraphicsSettings().smoke, DRIFT_SMOKE_POOL_SIZE);
   driftSmokeTimer -= dt;
   while (driftSmokeTimer <= 0) {
     rearWheels.forEach(wheel => {
@@ -349,16 +355,23 @@ function updateDriftSmoke(dt) {
 }
 
 function updatePlayerFoot(dt) {
-  const moveSpeed = keys['shift'] ? 7 : 4;
+  const isFlying = player.userData.flyEnabled === true;
+  const moveSpeed = isFlying ? 24 : (keys['shift'] ? 7 : 4);
   player.rotation.y = yaw; // il personaggio guarda sempre dove punta il mirino
 
-  const jumpPressed = keys[' '] && !spaceJumpKeyDown;
-  spaceJumpKeyDown = !!keys[' '];
-  if (jumpPressed && player.position.y <= 0) playerJumpVelocity = 8.5;
-  if (player.position.y > 0 || playerJumpVelocity > 0) {
-    player.position.y = Math.max(0, player.position.y + playerJumpVelocity * dt);
-    playerJumpVelocity -= 23 * dt;
-    if (player.position.y === 0) playerJumpVelocity = 0;
+  if (isFlying) {
+    spaceJumpKeyDown = !!keys[' '];
+    if (keys[' ']) player.position.y = Math.min(100, player.position.y + 24 * dt);
+    else if (keys['shift']) player.position.y = Math.max(0, player.position.y - 24 * dt);
+  } else {
+    const jumpPressed = keys[' '] && !spaceJumpKeyDown;
+    spaceJumpKeyDown = !!keys[' '];
+    if (jumpPressed && player.position.y <= 0) playerJumpVelocity = 8.5;
+    if (player.position.y > 0 || playerJumpVelocity > 0) {
+      player.position.y = Math.max(0, player.position.y + playerJumpVelocity * dt);
+      playerJumpVelocity -= 23 * dt;
+      if (player.position.y === 0) playerJumpVelocity = 0;
+    }
   }
 
   playerForwardScratch.set(Math.sin(yaw), 0, Math.cos(yaw));
@@ -373,9 +386,14 @@ function updatePlayerFoot(dt) {
   const len = Math.sqrt(mvx * mvx + mvz * mvz);
   if (len > 0) {mvx /= len; mvz /= len;}
 
-  const mv = slideMove(player.position.x, player.position.z, mvx * moveSpeed * touchMoveIntensity * dt, mvz * moveSpeed * touchMoveIntensity * dt, 0.6);
-  player.position.x = mv.x; player.position.z = mv.z;
-  animateHumanoid(player, len * moveSpeed, dt);
+  if (isFlying) {
+    player.position.x += mvx * moveSpeed * touchMoveIntensity * dt;
+    player.position.z += mvz * moveSpeed * touchMoveIntensity * dt;
+  } else {
+    const mv = slideMove(player.position.x, player.position.z, mvx * moveSpeed * touchMoveIntensity * dt, mvz * moveSpeed * touchMoveIntensity * dt, 0.6);
+    player.position.x = mv.x; player.position.z = mv.z;
+    animateHumanoid(player, len * moveSpeed, dt);
+  }
   document.getElementById('speed-val').textContent = len > 0 ? Math.round(moveSpeed * 3.6) : 0;
 }
 
@@ -394,7 +412,48 @@ function updateCoins(dt) {
 }
 
 function updatePedestrians(dt) {
-  pedestrians.forEach(p => {
+  for (let i = pedestrians.length - 1; i >= 0; i--) {
+    const p = pedestrians[i];
+    const userData = p.mesh.userData;
+
+    if (userData.dyingAt) {
+      if (clock.elapsedTime >= userData.dyingAt) {
+        spawnDeathAnimation(p.mesh);
+        scene.remove(p.mesh);
+        pedestrians.splice(i, 1);
+        playKillSound();
+      } else {
+        animateHumanoid(p.mesh, 0, dt);
+      }
+      continue;
+    }
+
+    if (userData.knockdownStartedAt !== undefined) {
+      if (clock.elapsedTime < userData.knockdownUntil) {
+        const progress = Math.min(1, (clock.elapsedTime - userData.knockdownStartedAt) / 0.28);
+        const eased = progress * progress * (3 - 2 * progress);
+        p.mesh.rotation.x = -Math.PI / 2 * eased;
+        p.mesh.position.y = 0.32 * eased;
+      } else {
+        const progress = Math.min(1, (clock.elapsedTime - userData.knockdownUntil) / 0.32);
+        p.mesh.rotation.x = -Math.PI / 2 * (1 - progress);
+        p.mesh.position.y = 0.32 * (1 - progress);
+        if (progress >= 1) {
+          p.mesh.rotation.x = 0;
+          p.mesh.position.y = 0;
+          p.dir = userData.knockdownDirection;
+          p.speed = userData.knockdownRestoreSpeed;
+          p.timer = 1.2;
+          delete userData.knockdownStartedAt;
+          delete userData.knockdownUntil;
+          delete userData.knockdownDirection;
+          delete userData.knockdownRestoreSpeed;
+        }
+      }
+      animateHumanoid(p.mesh, 0, dt);
+      continue;
+    }
+
     if (p.sidewalkTarget) {
       const dx = p.sidewalkTarget.x - p.mesh.position.x;
       const dz = p.sidewalkTarget.z - p.mesh.position.z;
@@ -416,13 +475,13 @@ function updatePedestrians(dt) {
         if (!mv.blocked) p.mesh.position.set(mv.x, 0, mv.z);
         p.mesh.rotation.y = p.dir;
         animateHumanoid(p.mesh, p.speed, dt);
-        return;
+        continue;
       }
     }
 
     if (!p.sidewalkRoute) {
       p.sidewalkTarget = findNearestSidewalkPoint(p.mesh.position.x, p.mesh.position.z);
-      return;
+      continue;
     }
 
     p.timer -= dt;
@@ -448,7 +507,7 @@ function updatePedestrians(dt) {
       p.mesh.rotation.y = p.dir;
     }
     animateHumanoid(p.mesh, p.speed, dt);
-  });
+  }
 }
 
 function updateBullets(dt) {
@@ -456,13 +515,18 @@ function updateBullets(dt) {
     bullets[i].life -= dt;
     if (bullets[i].life <= 0) {
       scene.remove(bullets[i].mesh);
-      disposeObjectResources(bullets[i].mesh);
+      // il materiale è condiviso: liberarlo costringerebbe a ricompilare lo shader
+      bullets[i].mesh.geometry.dispose();
       bullets.splice(i, 1);
     }
   }
 }
 
 function updateWantedDecay() {
+  if (state.permanentWanted) {
+    state.wanted = MAX_STARS + 1;
+    return;
+  }
   if (state.wanted > 0 && clock.elapsedTime - lastCrimeTime > 9) {
     state.wanted -= 1;
     lastCrimeTime = clock.elapsedTime + 4; // spazia i decadimenti successivi
@@ -470,6 +534,8 @@ function updateWantedDecay() {
 }
 
 function updateCamera(dt) {
+  if (Workshop.updateCamera(dt)) return; // inquadratura fissa con il menu officina aperto
+
   const target = mode === 'car' ? car : player;
   const dist = mode === 'car' ? 8.5 : 4.6;
   const height = mode === 'car' ? 1.7 : 1.7;
@@ -494,7 +560,9 @@ function updateCamera(dt) {
     .addScaledVector(cameraRightScratch, shoulderOffset)
     .addScaledVector(aimDir, dist * viewDirection);
 
+  Workshop.constrainCamera(cameraPositionScratch);
   camera.position.lerp(cameraPositionScratch, Math.min(1, dt * 10));
+  Workshop.constrainCamera(camera.position);
 
   if (cameraFrontView) {
     cameraLookAtScratch.copy(cameraPivotScratch);
@@ -505,7 +573,7 @@ function updateCamera(dt) {
   camera.lookAt(cameraLookAtScratch);
 
   // zoom centrale quando si mira: riduce il campo visivo (effetto mirino/binocolo)
-  const targetFov = aiming ? 32 : 65;
+  const targetFov = aiming ? 32 : 65 + Workshop.getFovBoost(); // il nitro allarga il campo visivo
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 9);
   camera.updateProjectionMatrix();
 }
@@ -515,8 +583,12 @@ function updateHUD() {
   document.getElementById('money').textContent = '$ ' + Math.floor(state.money).toLocaleString('it-IT');
   if (lastHudWanted !== state.wanted) {
     let starsHTML = '';
+    const extremeWanted = state.wanted > MAX_STARS;
     for (let i = 0; i < Math.max(MAX_STARS, state.wanted); i++) {
-      starsHTML += `<span class="${i < state.wanted ? 'star-on' : 'star-off'}">★</span>`;
+      const starClass = i < state.wanted
+        ? `star-on${extremeWanted ? ' star-extreme' : ''}`
+        : 'star-off';
+      starsHTML += `<span class="${starClass}">★</span>`;
     }
     document.getElementById('stars').innerHTML = starsHTML;
     lastHudWanted = state.wanted;
@@ -548,6 +620,7 @@ let debugFps = 0;
 let debugFrameMs = 0;
 
 function updateDebugPanel() {
+  if (document.getElementById('debug-panel').style.display === 'none') return;
   const now = performance.now();
   debugFrameCount++;
   const elapsed = now - debugLastTime;
@@ -589,102 +662,104 @@ function showToast(msg) {
 
 function updateDayNight(dt) {
   dayTime = (dayTime + dt / DAY_NIGHT_CYCLE_SECONDS) % 1;
+  const settings = getGraphicsSettings();
   const angle = dayTime * Math.PI * 2;
   const radius = 300;
-  sun.position.set(Math.cos(angle) * radius, Math.sin(angle) * radius + 40, 60);
-  sun.target.position.set(0, 0, 0);
-  sunMesh.position.copy(sun.position);
+  const sunX = Math.cos(angle) * radius, sunY = Math.sin(angle) * radius + 40, sunZ = 60;
+  const focus = mode === 'car' ? car.position : player.position;
+
+  // l'area delle ombre segue il giocatore (allineata ai texel per ridurre lo sfarfallio)
+  const texel = settings.shadowRange * 2 / settings.shadowMapSize;
+  const focusX = Math.round(focus.x / texel) * texel;
+  const focusZ = Math.round(focus.z / texel) * texel;
+  sun.position.set(focusX + sunX, sunY, focusZ + sunZ);
+  sun.target.position.set(focusX, 0, focusZ);
+  sunMesh.position.set(sunX, sunY, sunZ);
 
   const daylight = Math.max(0, Math.sin(angle));
   sun.intensity = 0.15 + daylight * 1.1;
   hemi.intensity = 0.25 + daylight * 0.5;
+  // di notte il sole è sotto l'orizzonte: inutile ricalcolare le ombre
+  renderer.shadowMap.autoUpdate = daylight > 0;
 
   currentSkyColor.copy(nightSkyColor).lerp(daySkyColor, daylight);
   scene.background = currentSkyColor;
-  if (!scene.fog) scene.fog = new THREE.Fog(currentSkyColor, 60, 320);
+  if (!scene.fog) scene.fog = new THREE.Fog(currentSkyColor, 60, settings.viewDistance);
   else scene.fog.color.copy(currentSkyColor);
+  scene.fog.far = settings.viewDistance;
   updateStarField(daylight, clock.elapsedTime);
-
-  // --- FIX LAG FARI ---
-  // headlightIntensity si aggiorna comunque ogni frame (per transizione fluida),
-  // ma il resto (colore bulb, distanza, sort) è throttlato/condizionato.
-  if (LOW_PERF_MOBILE || graphicsQuality === 'low') {
-    worldVehicles.forEach(vehicle => {
-      if (vehicle.userData.headlight) {
-        vehicle.userData.headlight.visible = false;
-        vehicle.userData.headlight.intensity = 0;
-      }
-    });
-    policeCars.forEach(unit => {
-      if (unit.mesh.userData.headlight) {
-        unit.mesh.userData.headlight.visible = false;
-        unit.mesh.userData.headlight.intensity = 0;
-      }
-    });
-    sunMesh.material.color.setHex(daylight > 0.15 ? 0xfff2c0 : 0xdfe6ff);
-    return;
-  }
-
-  const headlightIntensity = Math.max(0, 1 - daylight * 3.2) * 1.8;
-  const lightTarget = mode === 'car' ? car.position : player.position;
-
-  const isNight = daylight < 0.35;
-  const bulbColorNeedsUpdate = cachedIsNight !== isNight;
-  if (bulbColorNeedsUpdate) cachedIsNight = isNight;
-
-  headlightUpdateTimer += dt;
-  const shouldRecomputeHeadlights = headlightUpdateTimer >= HEADLIGHT_UPDATE_INTERVAL || bulbColorNeedsUpdate;
-  if (shouldRecomputeHeadlights) headlightUpdateTimer = 0;
-
-  if (shouldRecomputeHeadlights) nearbyHeadlightVehicles.length = 0;
-
-  function processVehicleHeadlight(vehicle) {
-    // il colore del vetro/lampadina cambia solo al passaggio giorno<->notte,
-    // non 60 volte al secondo
-    if (bulbColorNeedsUpdate) {
-      vehicle.userData.headlightBulbs?.forEach(bulb => {
-        bulb.material.color.setHex(isNight ? 0xfff7cc : 0x77736a);
-      });
-    }
-    if (vehicle.userData.headlight) {
-      vehicle.userData.headlight.intensity = headlightIntensity;
-      if (shouldRecomputeHeadlights) {
-        vehicle.userData.headlight.visible = false;
-        if (headlightIntensity > 0.01 && dist2D(vehicle.position, lightTarget) < 85) {
-          nearbyHeadlightVehicles.push(vehicle);
-        }
-      }
-    }
-  }
-
-  worldVehicles.forEach(processVehicleHeadlight);
-  policeCars.forEach(unit => processVehicleHeadlight(unit.mesh));
-
-  if (shouldRecomputeHeadlights) {
-    nearbyHeadlightVehicles.sort((a, b) => {
-      if (a === car) return -1;
-      if (b === car) return 1;
-      return a.position.distanceToSquared(lightTarget) - b.position.distanceToSquared(lightTarget);
-    });
-    if (!headlightsWarmed) {
-      let warmed = 0;
-      worldVehicles.forEach(vehicle => {
-        if (warmed < MAX_ACTIVE_HEADLIGHTS && vehicle.userData.headlight) {
-          vehicle.userData.headlight.visible = true;
-          vehicle.userData.headlight.castShadow = false; // le ombre sono il costo vero, mai attivarle qui
-          warmed++;
-        }
-      });
-      headlightsWarmed = true;
-    }
-    for (let i = 0; i < Math.min(MAX_ACTIVE_HEADLIGHTS, nearbyHeadlightVehicles.length); i++) {
-      const activeLight = nearbyHeadlightVehicles[i].userData.headlight;
-      activeLight.visible = true;
-      activeLight.castShadow = false; // sicurezza: con più luci attive insieme, le ombre farebbero laggare
-    }
-  }
+  updateHeadlights(dt, daylight, settings);
 
   sunMesh.material.color.setHex(daylight > 0.15 ? 0xfff2c0 : 0xdfe6ff);
+}
+
+// Fari: il numero di luci accese resta costante per tutta la notte, perché
+// ogni variazione obbliga Three.js a ricalcolare gli shader (scatti).
+function updateHeadlights(dt, daylight, settings) {
+  const maxLights = LOW_PERF_MOBILE ? 0 : settings.headlights;
+  const intensity = Math.max(0, 1 - daylight * 3.2) * 1.8;
+  const lightTarget = mode === 'car' ? car.position : player.position;
+  const isNight = daylight < 0.35;
+  const activeCount = intensity > 0.01 ? maxLights : 0;
+
+  headlightUpdateTimer += dt;
+  const recompute = headlightUpdateTimer >= HEADLIGHT_UPDATE_INTERVAL || activeCount !== lastActiveHeadlights;
+  if (recompute) {
+    headlightUpdateTimer = 0;
+    lastActiveHeadlights = activeCount;
+    nearbyHeadlightVehicles.length = 0;
+  }
+
+  const processVehicle = vehicle => {
+    const u = vehicle.userData;
+    // colore delle lampadine: solo quando cambia (vale anche per i veicoli appena creati)
+    if (u.bulbNight !== isNight && !u.isWrecked) {
+      u.bulbNight = isNight;
+      u.headlightBulbs?.forEach(bulb => bulb.material.color.setHex(isNight ? 0xfff7cc : 0x77736a));
+    }
+    const beam = u.headlight;
+    if (!beam) return;
+    if (recompute) {
+      beam.visible = false;
+      if (activeCount && vehicle.visible && !u.isWrecked) nearbyHeadlightVehicles.push(vehicle);
+    } else if (beam.visible) {
+      beam.intensity = u.headlightInRange ? intensity : 0;
+    }
+  };
+
+  worldVehicles.forEach(processVehicle);
+  policeCars.forEach(unit => processVehicle(unit.mesh));
+  if (!recompute) return;
+
+  nearbyHeadlightVehicles.sort((a, b) => {
+    if (a === car) return -1;
+    if (b === car) return 1;
+    return a.position.distanceToSquared(lightTarget) - b.position.distanceToSquared(lightTarget);
+  });
+  for (let i = 0; i < Math.min(activeCount, nearbyHeadlightVehicles.length); i++) {
+    const vehicle = nearbyHeadlightVehicles[i];
+    const beam = vehicle.userData.headlight;
+    vehicle.userData.headlightInRange = dist2D(vehicle.position, lightTarget) < 85;
+    beam.visible = true;
+    beam.castShadow = false; // con più luci attive le ombre farebbero laggare
+    beam.intensity = vehicle.userData.headlightInRange ? intensity : 0;
+  }
+}
+
+// veicoli e persone nascosti nella nebbia non vengono disegnati
+function updateDistanceCulling() {
+  const limit = getGraphicsSettings().viewDistance;
+  const focus = mode === 'car' ? car.position : player.position;
+  const near = object => {
+    const dx = object.position.x - focus.x, dz = object.position.z - focus.z;
+    return dx * dx + dz * dz < limit * limit;
+  };
+  worldVehicles.forEach(vehicle => {vehicle.visible = vehicle === car || near(vehicle);});
+  pedestrians.forEach(p => {p.mesh.visible = near(p.mesh);});
+  policeCars.forEach(unit => {
+    unit.mesh.visible = near(unit.mesh);
+    unit.officers.forEach(officer => {officer.mesh.visible = near(officer.mesh);});
+  });
 }
 
 function drawShopMarker(ctx, label, x, y) {
@@ -842,6 +917,14 @@ function drawMinimap() {
     ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
   });
 
+  // civili a bordo dei veicoli
+  ctx.fillStyle = '#f2a65a';
+  worldVehicles.forEach(vehicle => {
+    if (!vehicle.userData.hasDriver || vehicle.userData.driverMesh === player) return;
+    const [x, y] = toMap(vehicle.position.x, vehicle.position.z);
+    ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill();
+  });
+
   // player
   const heading = mode === 'car' ? car.rotation.y : player.rotation.y;
   const directionX = Math.sin(heading);
@@ -868,9 +951,25 @@ function doArrest() {
   state.money = Math.floor(state.money / 2);
   state.health = 100;
   state.wanted = 0;
+  state.permanentWanted = false;
+  worldVehicles.forEach(vehicle => {
+    if (vehicle.userData.isAbandonedPolice) {
+      vehicle.userData.policeSixStarEligible = false;
+    }
+  });
+  // se arrestato al volante, il giocatore va prima staccato dal veicolo
+  if (mode === 'car') unmountPlayerFromVehicle(car);
   policeCars.forEach(p => removePoliceUnit(p));
   policeCars = [];
-  car.position.copy(CAR_SPAWN); car.rotation.y = 0; carSpeed = 0; carDriftVelocity.set(0, 0, 0);
+  if (car.userData.isAbandonedPolice) {
+    const personalCar = worldVehicles.find(vehicle => vehicle.userData.isPlayerOwned);
+    if (personalCar) car = personalCar;
+  }
+  if (!car.userData.isAbandonedPolice) {
+    car.position.copy(CAR_SPAWN);
+    car.rotation.y = 0;
+  }
+  carSpeed = 0; carDriftVelocity.set(0, 0, 0);
   player.position.copy(PLAYER_HOME); yaw = Math.PI; pitch = 0.08;
   playerJumpVelocity = 0; spaceJumpKeyDown = !!keys[' '];
   mode = 'foot'; updatePlayerVisibility();
@@ -898,6 +997,19 @@ function animate() {
   animationFrameId = requestAnimationFrame(animate);
 
   updateDayNight(dt);
+  updateDistanceCulling();
+  Workshop.update(dt);
+
+  // con il menu officina aperto il resto del gioco è in attesa
+  if (Workshop.isOpen()) {
+    currentDriftIntensity = 0;
+    updateVehicleEngine();
+    updateDriftSound();
+    updateSiren(dt);
+    updateCamera(dt);
+    renderer.render(scene, camera);
+    return;
+  }
 
   if (mode === 'car') updateCar(dt);
   else {
@@ -932,6 +1044,7 @@ function animate() {
     updateHUD();
     drawMinimap();
   }
+  if (window.StarCityMods) StarCityMods.update(dt);
   checkBusted();
 
   renderer.render(scene, camera);
@@ -952,12 +1065,15 @@ function syncPauseButton() {
 function togglePause(forceState) {
   if (!running) return;
   paused = typeof forceState === 'boolean' ? forceState : !paused;
+  if (window.StarCityMods) StarCityMods.onPause(paused);
   const overlay = document.getElementById('pause-overlay');
   overlay.classList.toggle('visible', paused);
   document.body.classList.toggle('paused', paused);
   syncPauseButton();
 
   if (paused) {
+    // i tasti rilasciati durante la pausa non devono restare "premuti"
+    Object.keys(keys).forEach(key => {keys[key] = false;});
     aiming = false;
     mouseHeld = false;
     if (document.pointerLockElement) document.exitPointerLock();
@@ -967,7 +1083,7 @@ function togglePause(forceState) {
   } else {
     clock.getDelta();
     startAnimationLoop();
-    if (renderer && document.pointerLockElement !== renderer.domElement && renderer.domElement.requestPointerLock) {
+    if (!Workshop.isOpen() && renderer && document.pointerLockElement !== renderer.domElement && renderer.domElement.requestPointerLock) {
       const lockRequest = renderer.domElement.requestPointerLock();
       if (lockRequest && lockRequest.catch) lockRequest.catch(() => {});
     }
@@ -982,7 +1098,7 @@ function exitToMenu() {
 }
 
 function enterMobileFullscreen() {
-  const isMobile = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 900;
+  const isMobile = window.matchMedia('(pointer: coarse)').matches;
   if (!isMobile || document.fullscreenElement) return;
   const root = document.documentElement;
   const request = root.requestFullscreen || root.webkitRequestFullscreen;
@@ -998,30 +1114,86 @@ function enterMobileFullscreen() {
 init();
 
 const startButton = document.getElementById('start-btn');
-startButton.addEventListener('click', () => {
+let startInProgress = false;
+
+function startGame(showLoading = true) {
+  if (running || startInProgress) return;
+  startInProgress = true;
   enterMobileFullscreen();
-  document.getElementById('start-overlay').style.display = 'none';
-  document.getElementById('hud').style.display = 'block';
-  document.body.classList.add('playing');
-  clock.start();
-  dayTime = 0;
-  hudUpdateTimer = 0;
-  debugLastTime = performance.now();
-  debugFrameCount = 0;
-  updateDayNight(0);
-  updateHUD();
-  drawMinimap();
-  renderer.render(scene, camera);
-  running = true;
-  paused = false;
-  startAnimationLoop();
-  initAudio();
-  GameAudio.resume();
-  updateCrosshairShape(WEAPONS[currentWeapon].crosshair);
-  setTimeout(() => {
-    document.getElementById('controls-hint').classList.add('is-hidden');
-  }, 4000);
-});
+
+  const overlay = document.getElementById('start-overlay');
+  const loading = document.getElementById('start-loading');
+  const progressTrack = document.getElementById('start-progress-track');
+  const progressFill = document.getElementById('start-progress-fill');
+  const loadingStatus = document.getElementById('start-loading-status');
+  const setProgress = (value, status) => {
+    progressTrack.setAttribute('aria-valuenow', String(value));
+    progressFill.style.width = value + '%';
+    loadingStatus.textContent = status;
+  };
+
+  const stages = [
+    {progress: 8, status: 'Preparazione della scena...', run: () => {
+      document.getElementById('hud').style.display = 'block';
+      document.body.classList.add('playing');
+      clock.start();
+      dayTime = 0;
+      hudUpdateTimer = 0;
+      debugLastTime = performance.now();
+      debugFrameCount = 0;
+    }},
+    {progress: 18, status: 'Ottimizzazione degli oggetti visibili...', run: updateDistanceCulling},
+    {progress: 30, status: 'Compilazione shader e materiali...', loadingOnly: true, run: () => renderer.compile(scene, camera)},
+    {progress: 44, status: 'Aggiornamento ambiente e illuminazione...', run: () => updateDayNight(0)},
+    {progress: 58, status: 'Aggiornamento interfaccia e HUD...', run: updateHUD},
+    {progress: 70, status: 'Generazione minimappa...', run: drawMinimap},
+    {progress: 82, status: 'Rendering del primo fotogramma...', run: () => renderer.render(scene, camera)},
+    {progress: 92, status: 'Inizializzazione audio e mirino...', run: () => {
+      initAudio();
+      GameAudio.resume();
+      updateCrosshairShape(WEAPONS[currentWeapon].crosshair);
+    }}
+  ];
+
+  const finishStart = () => {
+    running = true;
+    paused = false;
+    if (window.StarCityMods) StarCityMods.onStart();
+    startAnimationLoop();
+    setTimeout(() => {
+      document.getElementById('controls-hint').classList.add('is-hidden');
+    }, 4000);
+    startInProgress = false;
+  };
+
+  if (!showLoading) {
+    stages.filter(stage => !stage.loadingOnly).forEach(stage => stage.run());
+    finishStart();
+    overlay.style.display = 'none';
+    return;
+  }
+
+  startButton.disabled = true;
+  loading.hidden = false;
+  const runLoadingStages = async () => {
+    for (const stage of stages) {
+      setProgress(stage.progress, stage.status);
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      stage.run();
+    }
+    finishStart();
+    setProgress(100, 'Gioco pronto!');
+    setTimeout(() => {overlay.style.display = 'none';}, 300);
+  };
+  runLoadingStages().catch(error => {
+    startInProgress = false;
+    startButton.disabled = false;
+    loadingStatus.textContent = 'Caricamento non riuscito. Riprova.';
+    console.error('Errore durante il caricamento del gioco.', error);
+  });
+}
+
+startButton.addEventListener('click', () => startGame());
 
 document.getElementById('resume-btn').addEventListener('click', e => {
   e.preventDefault();

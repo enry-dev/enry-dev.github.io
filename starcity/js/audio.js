@@ -9,6 +9,8 @@
   //  5. Derapate
   //  6. Armi, urti, effetti di gioco
   //  7. Sirene ed elicottero
+  //
+  //  Spazializzazione: HRTF (binaurale) per tutte le sorgenti 3D.
   // =====================================================================
 
   let audioCtx = null;
@@ -255,7 +257,7 @@
   }
 
   // ---------------------------------------------------------------------
-  // POSIZIONAMENTO 3D
+  // POSIZIONAMENTO 3D (HRTF)
   // ---------------------------------------------------------------------
   function setAudioPosition(node, position) {
     if (node.positionX) {
@@ -269,7 +271,7 @@
 
   function createPanner(refDistance, maxDistance, model, dest) {
     const panner = audioCtx.createPanner();
-    panner.panningModel = 'equalpower';
+    panner.panningModel = 'HRTF'; // binaurale: davanti/dietro e alto/basso in cuffia
     panner.distanceModel = model || 'inverse';
     panner.refDistance = refDistance;
     panner.maxDistance = maxDistance;
@@ -300,14 +302,6 @@
     } else {
       listener.setOrientation(forward.x, forward.y, forward.z, 0, 1, 0);
     }
-  }
-
-  // da -1 (sinistra) a +1 (destra) rispetto a dove guarda la camera
-  function panTowards(position) {
-    const dx = position.x - listenerState.x;
-    const dz = position.z - listenerState.z;
-    const dist = Math.hypot(dx, dz) || 1;
-    return clamp((dx * -listenerState.fz + dz * listenerState.fx) / dist, -1, 1) * 0.85;
   }
 
   // ---------------------------------------------------------------------
@@ -923,6 +917,115 @@
     mechClick(t + 0.25, 0.07, 1100);
   }
 
+  // =====================================================================
+  // CLACSON
+  //
+  // Uso: GameAudio.playVehicleHorn(position, vehicleType)
+  //   - position: {x, y, z} del veicolo
+  //   - vehicleType: facoltativo, es. car.userData.vehicleType.
+  //     Senza, suona il clacson standard da auto.
+  // =====================================================================
+
+  // notes: frequenze dei trombini (le auto ne hanno due accordati insieme)
+  // dur: durata a pulsante premuto, vol: volume, grit: grinta, rev: riverbero
+  const hornProfiles = {
+    standard:    {notes: [420, 525],      dur: 0.5,  vol: 1,    grit: 2.2, rev: 0.22},
+    sedan:       {notes: [420, 525],      dur: 0.5,  vol: 1,    grit: 2.2, rev: 0.22},
+    hatch:       {notes: [470, 590],      dur: 0.42, vol: 0.9,  grit: 2.0, rev: 0.2},
+    suv:         {notes: [370, 465],      dur: 0.55, vol: 1.05, grit: 2.2, rev: 0.25},
+    supercar:    {notes: [480, 600],      dur: 0.4,  vol: 1,    grit: 2.6, rev: 0.22},
+    police:      {notes: [392, 494],      dur: 0.45, vol: 1,    grit: 2.3, rev: 0.22},
+    truck:       {notes: [165, 208, 247], dur: 0.95, vol: 1.15, grit: 3.0, rev: 0.4, air: true},
+    closedTruck: {notes: [165, 208, 247], dur: 0.95, vol: 1.15, grit: 3.0, rev: 0.4, air: true},
+    scooter:     {notes: [690],           dur: 0.28, vol: 0.6,  grit: 1.6, rev: 0.12},
+    naked:       {notes: [560, 700],      dur: 0.32, vol: 0.7,  grit: 1.8, rev: 0.14},
+    sport:       {notes: [600, 750],      dur: 0.3,  vol: 0.7,  grit: 1.8, rev: 0.14},
+    supermoto:   {notes: [580, 725],      dur: 0.3,  vol: 0.7,  grit: 1.8, rev: 0.14},
+    cruiser:     {notes: [450, 565],      dur: 0.4,  vol: 0.85, grit: 2.0, rev: 0.18},
+    quad:        {notes: [520],           dur: 0.32, vol: 0.65, grit: 1.7, rev: 0.12}
+  };
+
+  function playVehicleHorn(position = {}, vehicleType) {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    const p = hornProfiles[vehicleType] || hornProfiles.standard;
+    const release = p.air ? 0.14 : 0.07;
+    const end = t + p.dur;
+    const stopAt = end + release + 0.05;
+
+    const panner = createPanner(2, 60, 'inverse', buses.sfx);
+    setAudioPosition(panner, {
+      x: Number.isFinite(position.x) ? position.x : listenerState.x,
+      y: (Number.isFinite(position.y) ? position.y : 0) + 0.75,
+      z: Number.isFinite(position.z) ? position.z : listenerState.z
+    });
+
+    // inviluppo: attacco rapido con piccolo "colpo", poi tenuta, poi rilascio secco
+    const out = gainNode(0, panner);
+    const peak = 0.3 * p.vol;
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.exponentialRampToValueAtTime(peak, t + 0.012);
+    out.gain.exponentialRampToValueAtTime(peak * 0.78, t + 0.07);
+    out.gain.setValueAtTime(peak * 0.78, end);
+    out.gain.exponentialRampToValueAtTime(0.0001, end + release);
+    sendReverb(out, p.rev);
+
+    // il suono del trombino: filtri che imitano la tromba e la membrana
+    const lowpass = filterNode('lowpass', p.air ? 3200 : 4600, 0.7, out);
+    const bell = filterNode('peaking', 2000, 0.9, lowpass);
+    bell.gain.value = 4;
+    const body = filterNode('peaking', p.air ? 520 : 950, 1.1, bell);
+    body.gain.value = 7;
+    const highpass = filterNode('highpass', p.air ? 90 : 200, 0.7, body);
+    const grit = shaperNode(p.grit, highpass);
+    const mix = gainNode(1, grit);
+
+    // tremolio rapido della membrana che vibra
+    const buzz = audioCtx.createOscillator();
+    buzz.type = 'sine';
+    buzz.frequency.value = rand(26, 32);
+    const buzzDepth = gainNode(0.06, mix.gain);
+    buzz.connect(buzzDepth);
+    buzz.start(t);
+    buzz.stop(stopAt);
+
+    const voices = [buzz];
+    const noteGain = 0.2 / Math.sqrt(p.notes.length);
+    p.notes.forEach((freq, i) => {
+      const f = freq * rand(0.995, 1.005); // ogni trombino è accordato un filo diverso
+      // dente di sega (suono ruvido) + onda quadra leggermente scordata (battimento)
+      [['sawtooth', 1, 1], ['square', 1.004, 0.4]].forEach(([wave, detune, level]) => {
+        const osc = audioCtx.createOscillator();
+        osc.type = wave;
+        // la membrana parte un po' alta e si assesta subito
+        osc.frequency.setValueAtTime(f * detune * 1.035, t);
+        osc.frequency.exponentialRampToValueAtTime(f * detune, t + 0.06);
+        // piccola instabilità di intonazione nella tenuta
+        osc.frequency.linearRampToValueAtTime(f * detune * (1 + (i ? -0.004 : 0.003)), end);
+        const g = gainNode(noteGain * level, mix);
+        osc.connect(g);
+        osc.start(t);
+        osc.stop(stopAt);
+        voices.push(osc);
+      });
+    });
+
+    // relè che scatta e soffio d'aria nel trombino
+    mechClick(t, 0.06, 1900, panner);
+    noiseHit({t, type: 'bandpass', freq: 2400, q: 1.1, vol: 0.05, dur: 0.025, attack: 0.001, dest: panner});
+    noiseHit({t: t + 0.01, buffer: 'pink', type: 'bandpass', freq: p.air ? 700 : 1500, q: 0.9,
+      vol: p.air ? 0.06 : 0.025, dur: p.dur, attack: 0.03, dest: panner});
+    if (p.air) {
+      // sfiato dell'aria compressa quando si molla il pulsante
+      noiseHit({t: end, type: 'highpass', freq: 2600, vol: 0.05, dur: 0.2, attack: 0.01, dest: panner});
+    }
+
+    releaseAt(stopAt + 0.4, () => {
+      voices.forEach(v => v.disconnect());
+      panner.disconnect();
+    });
+  }
+
   const gunPresets = {
     //          botto            corpo                 grave
     pistol:  {vol: 0.55, tail: 0.15, body: 3400, end: 380, thump: 170, thumpEnd: 52, crack: 2600, reverb: 0.55},
@@ -1070,16 +1173,17 @@
   }
 
   // ---------------------------------------------------------------------
-  // 7. SIRENE ED ELICOTTERO
+  // 7. SIRENE ED ELICOTTERO (HRTF: il volume resta calcolato a mano,
+  //    il panner serve solo per direzione e altezza → rolloffFactor = 0)
   // ---------------------------------------------------------------------
   let sirens = [];
   let rotor = null;
   let lastSirenUpdate = 0;
 
   function createSirenVoice(index) {
-    const stereo = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
-    if (stereo) stereo.connect(buses.alarms);
-    const gain = gainNode(0, stereo || buses.alarms);
+    const panner = createPanner(10, 300, 'inverse', buses.alarms);
+    panner.rolloffFactor = 0; // nessuna attenuazione: la gestisce updateSiren
+    const gain = gainNode(0, panner);
     const send = gainNode(0.3, buses.reverb);
     gain.connect(send);
     // altoparlante a tromba
@@ -1097,7 +1201,7 @@
     const lfo = oscNode('triangle', index ? 0.33 : 0.26, depth);
     depth.connect(oscA.frequency);
     depth.connect(oscB.frequency);
-    return {gain, air, stereo, lfo, depth, baseRate: index ? 0.33 : 0.26, fastRate: index ? 3.6 : 3.05, yelp: false};
+    return {gain, air, panner, lfo, depth, baseRate: index ? 0.33 : 0.26, fastRate: index ? 3.6 : 3.05, yelp: false};
   }
 
   function createRotorLoop() {
@@ -1118,16 +1222,16 @@
   }
 
   function createRotor() {
-    const stereo = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
-    if (stereo) stereo.connect(buses.alarms);
-    const gain = gainNode(0, stereo || buses.alarms);
+    const panner = createPanner(10, 300, 'inverse', buses.alarms);
+    panner.rolloffFactor = 0; // volume gestito in updateSiren
+    const gain = gainNode(0, panner);
     const filter = filterNode('lowpass', 900, 0.7, gain);
     const blades = loopNode(createRotorLoop(), filter);
     const whineGain = gainNode(0.035, gain);
     const whine = oscNode('sawtooth', 1550, filterNode('bandpass', 1650, 6, whineGain));
     const tailGain = gainNode(0.07, gain);
     oscNode('triangle', 88, tailGain);
-    return {gain, filter, blades, whine, stereo};
+    return {gain, filter, blades, whine, panner};
   }
 
   function updateSiren(dt, context) {
@@ -1153,7 +1257,8 @@
       voice.gain.gain.setTargetAtTime(k * k * (i ? 0.075 : 0.12), now, 0.15);
       if (!entry) return;
       voice.air.frequency.setTargetAtTime(700 + 2600 * k, now, 0.2); // ovattata da lontano
-      if (voice.stereo) voice.stereo.pan.setTargetAtTime(panTowards(entry.unit.mesh.position), now, 0.12);
+      const p = entry.unit.mesh.position;
+      setAudioPosition(voice.panner, {x: p.x, y: (p.y || 0) + 1.2, z: p.z});
       // soglie diverse per entrare e uscire, così non "sfarfalla"
       const yelp = voice.yelp ? entry.distance < 24 : entry.distance < 17;
       if (yelp !== voice.yelp) {
@@ -1176,7 +1281,8 @@
     rotor.gain.gain.setTargetAtTime(0.07 + 0.36 * k * k, now, 0.3);
     rotor.filter.frequency.setTargetAtTime(280 + 1600 * k, now, 0.3);
     rotor.blades.playbackRate.setTargetAtTime(1 + 0.035 * Math.sin(now * 0.8), now, 0.3);
-    if (rotor.stereo) rotor.stereo.pan.setTargetAtTime(panTowards(nearest.position), now, 0.2);
+    // l'elicottero è in alto: l'HRTF renderà anche l'altezza
+    setAudioPosition(rotor.panner, nearest.position);
   }
 
   // chiamata ogni frame dal gioco: motore, traffico, vento e passi
@@ -1199,5 +1305,5 @@
     if (buses) buses.master.gain.setTargetAtTime(clamp(value, 0, 1), audioCtx.currentTime, 0.05);
   }
 
-  window.GameAudio = { initAudio, playGunshot, playKillSound, playCrashSound, playReloadStartSound, playReloadCompleteSound, playEmptyAmmoSound, playWeaponSwitchSound, playCoinPickupSound, playVehicleEnterSound, playVehicleExitSound, updateVehicleEngine, updateDriftSound, updateSiren, resume, setMasterVolume };
+  window.GameAudio = { initAudio, playGunshot, playKillSound, playCrashSound, playReloadStartSound, playReloadCompleteSound, playEmptyAmmoSound, playWeaponSwitchSound, playCoinPickupSound, playVehicleEnterSound, playVehicleExitSound, playVehicleHorn, updateVehicleEngine, updateDriftSound, updateSiren, resume, setMasterVolume };
 })();

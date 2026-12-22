@@ -103,7 +103,8 @@ function registerVehicleCollision(v) {
   if (v.userData.isWrecked) return false;
   if (v.userData.collisionCooldown > 0) return false;
   v.userData.collisionCooldown = 0.8;
-  if (Math.random() >= VEHICLE_DAMAGE_CHANCE) return false;
+  // il telaio rinforzato dell'officina riduce la probabilità di danno
+  if (Math.random() >= VEHICLE_DAMAGE_CHANCE * (v.userData.damageChanceMult || 1)) return false;
   v.userData.speedMult = Math.max(MIN_SPEED_MULT, v.userData.speedMult * 0.9);
   if (v.userData.speedMult <= 0.25) breakVehicle(v);
   return true;
@@ -252,13 +253,15 @@ function resolveVehicleCollisions(dt) {
   worldVehicles.forEach(vehicle => collisionBodies.push(vehicle));
   policeCars.forEach(p => collisionBodies.push(p.mesh));
   const bodies = collisionBodies;
+  const policeMeshes = new Set(policeCars.map(unit => unit.mesh));
 
   for (let i = 0; i < bodies.length; i++) {
     const a = bodies[i];
     for (let j = i + 1; j < bodies.length; j++) {
       const b = bodies[j];
-      const isPolicePair = policeCars.some(p => p.mesh === a || p.mesh === b);
-      if (!(a === car || b === car || isPolicePair)) continue;
+      const isPolicePair = policeMeshes.has(a) || policeMeshes.has(b);
+      const isDrivenPair = a.userData.hasDriver && b.userData.hasDriver;
+      if (!(a === car || b === car || isPolicePair || isDrivenPair)) continue;
       if ((a === car || b === car) && car.position.y > 2.5) continue;
       const collision = getVehicleOverlap(a, b);
       if (!collision) continue;
@@ -277,9 +280,22 @@ function resolveVehicleCollisions(dt) {
 
       // rimbalzo fisico in base alla velocità d'impatto lungo la normale
       const velA = getVehicleVelocity(a), velB = getVehicleVelocity(b);
-      const impactSpeed = Math.abs((velA.x - velB.x) * nx + (velA.z - velB.z) * nz);
+      const closingSpeed = (velA.x - velB.x) * nx + (velA.z - velB.z) * nz;
+      const impactSpeed = Math.abs(closingSpeed);
 
       if (impactSpeed > 1.2) {
+        const struckVehicle = closingSpeed >= 0 ? b : a;
+        if (impactSpeed > 3.5 && worldVehicles.includes(struckVehicle) &&
+            struckVehicle.userData.hasDriver && struckVehicle.userData.driverMesh !== player &&
+            !struckVehicle.userData.hornReaction &&
+            !(struckVehicle.userData.hornReactionCooldown > 0)) {
+          struckVehicle.userData.hornReaction = {
+            delay: 0.12 + Math.random() * 0.16,
+            honksRemaining: 2 + Math.floor(Math.random() * 2)
+          };
+          struckVehicle.userData.hornReactionCooldown = 4;
+        }
+
         const kick = Math.min(impactSpeed * 0.55, 11);
         a.userData.vx -= nx * kick * (massB / totalMass);
         a.userData.vz -= nz * kick * (massB / totalMass);
@@ -313,6 +329,22 @@ function resolveVehicleCollisions(dt) {
   // farli attraversare i palazzi), e fa scorrere il tempo di immunità da scontro
   for (const v of bodies) {
     if (v.userData.collisionCooldown > 0) v.userData.collisionCooldown -= dt;
+    if (v.userData.hornReactionCooldown > 0) {
+      v.userData.hornReactionCooldown = Math.max(0, v.userData.hornReactionCooldown - dt);
+    }
+    if (v.userData.hornReaction) {
+      const reaction = v.userData.hornReaction;
+      reaction.delay -= dt;
+      if (reaction.delay <= 0) {
+        playVehicleHorn(v.position);
+        reaction.honksRemaining--;
+        if (reaction.honksRemaining <= 0) {
+          v.userData.hornReaction = null;
+        } else {
+          reaction.delay = 0.32 + Math.random() * 0.22;
+        }
+      }
+    }
     const vx = v.userData.vx, vz = v.userData.vz;
     if (Math.abs(vx) > 0.02 || Math.abs(vz) > 0.02) {
       const nx = v.position.x + vx * dt, nz = v.position.z + vz * dt;
@@ -335,4 +367,3 @@ function resolveVehicleCollisions(dt) {
 }
 
 // ---------------------------------------------------------------------
-   

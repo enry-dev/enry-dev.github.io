@@ -4,6 +4,23 @@ function setupMouseLook() {
   const canvas = renderer.domElement;
   let hadPointerLock = false;
   let pointerLockPending = false;
+  let weaponWheelHideTimer = null;
+  const weaponWheel = document.getElementById('weapon-wheel');
+
+  function hideWeaponWheel() {
+    if (!weaponWheel) return;
+    weaponWheel.classList.remove('is-visible');
+    weaponWheel.setAttribute('aria-hidden', 'true');
+  }
+
+  function showWeaponWheel() {
+    if (!weaponWheel) return;
+    updateWeaponWheel();
+    weaponWheel.classList.add('is-visible');
+    weaponWheel.setAttribute('aria-hidden', 'false');
+    clearTimeout(weaponWheelHideTimer);
+    weaponWheelHideTimer = setTimeout(hideWeaponWheel, 300);
+  }
 
   // FIX #1: il contextmenu va bloccato su document, non solo sul canvas.
   // Overlay come #crosshair e #scope-vignette stanno sopra il canvas al
@@ -32,6 +49,7 @@ function setupMouseLook() {
   });
 
   window.addEventListener('blur', () => {
+    hideWeaponWheel();
     if (running && !paused) togglePause(true);
   });
 
@@ -52,7 +70,8 @@ function setupMouseLook() {
     const currentIndex = WEAPON_ORDER.indexOf(currentWeapon);
     const direction = e.deltaY > 0 ? 1 : -1;
     const nextIndex = (currentIndex + direction + WEAPON_ORDER.length) % WEAPON_ORDER.length;
-    switchWeapon(WEAPON_ORDER[nextIndex]);
+    showWeaponWheel();
+    switchWeapon(WEAPON_ORDER[nextIndex], false);
   }, {passive: false});
 
   document.addEventListener('mousedown', e => {
@@ -409,7 +428,7 @@ function updateCrosshairShape(weaponKey) {
   if (el) el.innerHTML = CROSSHAIRS[weaponKey] || CROSSHAIRS.pistol;
 }
 
-function switchWeapon(key) {
+function switchWeapon(key, notify = true) {
   if (WEAPONS[key]) {
     if (key !== currentWeapon && isReloading) {   // cambiare arma annulla la ricarica
       reloadToken++;
@@ -422,7 +441,7 @@ function switchWeapon(key) {
     updatePlayerWeaponMesh();
     updateAmmoHUD();
     updateCrosshairShape(WEAPONS[key].crosshair);
-    showToast('Arma: ' + WEAPONS[key].name);
+    if (notify) showToast('Arma: ' + WEAPONS[key].name);
   }
 }
 
@@ -430,15 +449,97 @@ function updateWeaponInventory() {
   document.querySelectorAll('#inventory-bar .inventory-slot[data-weapon]').forEach(slot => {
     slot.classList.toggle('is-active', slot.dataset.weapon === currentWeapon);
   });
+  updateWeaponWheel();
+}
+
+function updateWeaponWheel() {
+  const items = document.getElementById('weapon-wheel-items');
+  if (!items) return;
+
+  if (!items.childElementCount) {
+    WEAPON_ORDER.forEach((key, index) => {
+      const weapon = WEAPONS[key];
+      if (!weapon) return;
+
+      const angle = index * (360 / WEAPON_ORDER.length);
+      const slot = document.createElement('div');
+      slot.className = 'weapon-wheel-slot';
+      slot.style.setProperty('--weapon-angle', `${angle}deg`);
+      slot.style.setProperty('--weapon-counter-angle', `${-angle}deg`);
+
+      const item = document.createElement('div');
+      item.className = 'weapon-wheel-item';
+      item.dataset.weapon = key;
+      item.setAttribute('aria-label', weapon.name);
+
+      if (key === 'unarmed') {
+        const fist = document.createElement('span');
+        fist.className = 'weapon-wheel-fist';
+        fist.textContent = '✊';
+        item.appendChild(fist);
+      } else if (key === 'medkit') {
+        const cross = document.createElement('span');
+        cross.className = 'weapon-wheel-medkit';
+        cross.textContent = '✚';
+        cross.setAttribute('aria-hidden', 'true');
+        item.appendChild(cross);
+      } else {
+        const icon = document.createElement('img');
+        icon.className = 'weapon-wheel-icon';
+        icon.src = `images/weapons/${key}.png`;
+        icon.alt = '';
+        icon.setAttribute('aria-hidden', 'true');
+        item.appendChild(icon);
+      }
+
+      const name = document.createElement('span');
+      name.className = 'weapon-wheel-name';
+      name.textContent = weapon.name;
+      item.appendChild(name);
+
+      const count = document.createElement('span');
+      count.className = 'weapon-wheel-ammo';
+      item.appendChild(count);
+      slot.appendChild(item);
+      items.appendChild(slot);
+    });
+  }
+
+  items.querySelectorAll('.weapon-wheel-item[data-weapon]').forEach(item => {
+    const key = item.dataset.weapon;
+    const weapon = WEAPONS[key];
+    const selected = key === currentWeapon;
+    item.classList.toggle('is-active', selected);
+    if (selected) item.setAttribute('aria-current', 'true');
+    else item.removeAttribute('aria-current');
+
+    const count = item.querySelector('.weapon-wheel-ammo');
+    if (count && weapon) {
+      count.textContent = key === 'unarmed' ? '∞'
+        : key === 'medkit' && medkitHealing ? 'IN CURA'
+          : `${ammo[key]} / ${weapon.magazine}`;
+    }
+  });
+
+  const weapon = WEAPONS[currentWeapon];
+  if (weapon) {
+    const current = document.getElementById('weapon-wheel-current');
+    const count = document.getElementById('weapon-wheel-ammo');
+    if (current) current.textContent = weapon.name;
+    if (count) count.textContent = currentWeapon === 'unarmed' ? 'PUGNI'
+      : currentWeapon === 'medkit' && medkitHealing ? 'IN CURA...'
+        : `${ammo[currentWeapon]} / ${weapon.magazine}`;
+  }
 }
 
 function updateAmmoHUD() {
   const weapon = WEAPONS[currentWeapon];
   const label = document.getElementById('ammo-label');
   if (!label || !weapon) return;
-  label.textContent = currentWeapon === 'unarmed'
-    ? 'PUGNI'
-    : isReloading ? 'RICARICA...' : `${ammo[currentWeapon]} / ${weapon.magazine}`;
+  label.textContent = currentWeapon === 'unarmed' ? 'PUGNI'
+    : currentWeapon === 'medkit' && medkitHealing ? 'IN CURA...'
+      : isReloading ? 'RICARICA...' : `${ammo[currentWeapon]} / ${weapon.magazine}`;
+  updateWeaponWheel();
 }
 
 function updatePlayerVisibility() {

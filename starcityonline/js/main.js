@@ -86,6 +86,11 @@ function updateCar(dt) {
   spaceJumpKeyDown = !!keys[' '];
   const defaultAccel = 14, defaultReverseMax = -12, friction = 0.98, baseBrakeForce = 22, turnRate = 1.9;
 
+  if (collidesBuildingForVehicle(car, car.position.x, car.position.z)) {
+    recoverVehicleFromBuilding(car);
+    carDriftVelocity.set(0, 0, 0);
+  }
+
   if (car.userData.isWrecked) {
     carSpeed = 0;
     document.getElementById('speed-val').textContent = '0';
@@ -138,6 +143,9 @@ function updateCar(dt) {
   if (keys['d']) car.rotation.y -= turnRate * perf.turn * dt * speedFactor;
 
   const steerInput = (keys['a'] ? 1 : 0) - (keys['d'] ? 1 : 0);
+  if (car.userData.isBike && car.userData.chassis) {
+    updateVehicleLean(car, dt, carSpeed, steerInput);
+  }
   if (isFlying) {
     carDriftVelocity.set(0, 0, 0);
   } else {
@@ -638,6 +646,9 @@ function updateDebugPanel() {
   const cameraFov = Math.round(camera.fov);
   const daylight = Math.round(Math.max(0, Math.sin(dayTime * Math.PI * 2)) * 100);
   const vehicleState = car && car.userData.isWrecked ? 'WRECKED' : 'READY';
+  const multiplayerDebug = window.getStarCityMultiplayerDebugInfo
+    ? window.getStarCityMultiplayerDebugInfo()
+    : '';
   document.getElementById('debug-readout').textContent =
     `FPS    ${debugFps || '--'}  ${debugFrameMs ? debugFrameMs.toFixed(1) : '--'} MS\n` +
     `MODE   ${mode.toUpperCase()}  HEAD ${heading}\n` +
@@ -648,7 +659,8 @@ function updateDebugPanel() {
     `CAMERA FOV ${cameraFov}  LOCK ${pointerLocked ? 'ON' : 'OFF'}\n` +
     `WORLD  DAY ${daylight}%  BUILD ${buildingsAABB.length}\n` +
     `ACTORS P:${pedestrians.length} C:${policeCars.length} V:${worldVehicles.length}\n` +
-    `FX     BULLETS ${bullets.length}  COINS ${coins.length}`;
+    `FX     BULLETS ${bullets.length}  COINS ${coins.length}` +
+    (multiplayerDebug ? `\n${multiplayerDebug}` : '');
 }
 
 let toastTimer = null;
@@ -696,7 +708,7 @@ function updateDayNight(dt) {
 // Fari: il numero di luci accese resta costante per tutta la notte, perché
 // ogni variazione obbliga Three.js a ricalcolare gli shader (scatti).
 function updateHeadlights(dt, daylight, settings) {
-  const maxLights = LOW_PERF_MOBILE ? 0 : settings.headlights;
+  const maxLights = LOW_PERF_MOBILE ? Math.min(1, settings.headlights) : settings.headlights;
   const intensity = Math.max(0, 1 - daylight * 3.2) * 1.8;
   const lightTarget = mode === 'car' ? car.position : player.position;
   const isNight = daylight < 0.35;
@@ -732,8 +744,10 @@ function updateHeadlights(dt, daylight, settings) {
   if (!recompute) return;
 
   nearbyHeadlightVehicles.sort((a, b) => {
-    if (a === car) return -1;
-    if (b === car) return 1;
+    if (mode === 'car') {
+      if (a === car) return -1;
+      if (b === car) return 1;
+    }
     return a.position.distanceToSquared(lightTarget) - b.position.distanceToSquared(lightTarget);
   });
   for (let i = 0; i < Math.min(activeCount, nearbyHeadlightVehicles.length); i++) {
@@ -850,8 +864,7 @@ function drawMinimap() {
   const canvas = document.getElementById('minimap');
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
-  ctx.fillStyle = '#0b3d1a';
-  ctx.fillRect(0, 0, W, H);
+  ctx.clearRect(0, 0, W, H);
 
   const scale = W / (BLOCKS * BLOCK_SIZE * 1.5);
   const target = mode === 'car' ? car.position : player.position;
@@ -957,7 +970,18 @@ function drawMinimap() {
 // ---------------------------------------------------------------------
 // BUSTED / DANNO
 // ---------------------------------------------------------------------
-function doArrest() {
+function showBustedScreen(died) {
+  document.getElementById('busted-title').textContent = died ? 'MORTO' : 'ARRESTATO';
+  document.getElementById('busted-message').textContent = died
+    ? 'Sei morto. Hai perso metà dei tuoi contanti...'
+    : 'La polizia ti ha arrestato. Hai perso metà dei tuoi contanti...';
+  const overlay = document.getElementById('busted-overlay');
+  overlay.style.display = 'flex';
+  setTimeout(() => {overlay.style.display = 'none';}, BUSTED_SCREEN_DURATION);
+}
+
+function doArrest(showOverlay = true) {
+  const died = state.health <= 0;
   state.money = Math.floor(state.money / 2);
   state.health = 100;
   state.wanted = 0;
@@ -984,10 +1008,7 @@ function doArrest() {
   playerJumpVelocity = 0; spaceJumpKeyDown = !!keys[' '];
   mode = 'foot'; updatePlayerVisibility();
   document.getElementById('mode-badge').textContent = 'A PIEDI';
-
-  const overlay = document.getElementById('busted-overlay');
-  overlay.style.display = 'flex';
-  setTimeout(() => {overlay.style.display = 'none';}, 1800);
+  if (showOverlay) showBustedScreen(died);
 }
 
 function checkBusted() {
@@ -1001,7 +1022,7 @@ function checkBusted() {
 // ---------------------------------------------------------------------
 function animate() {
   animationFrameId = null;
-  if (!running || paused) return;
+  if (!running || paused || window.__gameFatalError) return;
 
   const dt = Math.min(0.05, clock.getDelta());
   animationFrameId = requestAnimationFrame(animate);
@@ -1027,6 +1048,7 @@ function animate() {
     updatePlayerFoot(dt);
   }
 
+  updateMedkitHealing(dt);
   updateDriftSmoke(dt);
   updateAutoFire(dt);
   worldVehicles.forEach(v => updateVehicleDoors(v, dt));
@@ -1061,10 +1083,15 @@ function animate() {
 }
 
 function startAnimationLoop() {
-  if (animationFrameId === null && running && !paused) {
+  if (animationFrameId === null && running && !paused && !window.__gameFatalError) {
     animationFrameId = requestAnimationFrame(animate);
   }
 }
+
+window.addEventListener('gamefatalerror', () => {
+  if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
+  animationFrameId = null;
+});
 
 function syncPauseButton() {
   const pauseButton = document.getElementById('pause-button');
@@ -1073,7 +1100,7 @@ function syncPauseButton() {
 }
 
 function togglePause(forceState) {
-  if (!running) return;
+  if (!running || window.__gameFatalError) return;
   paused = typeof forceState === 'boolean' ? forceState : !paused;
   if (window.StarCityMods) StarCityMods.onPause(paused);
   const overlay = document.getElementById('pause-overlay');

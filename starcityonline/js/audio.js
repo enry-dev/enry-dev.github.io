@@ -945,12 +945,14 @@
     quad:        {notes: [520],           dur: 0.32, vol: 0.65, grit: 1.7, rev: 0.12}
   };
 
-  function playVehicleHorn(position = {}, vehicleType) {
+  function playVehicleHorn(position = {}, vehicleType, length = 1) {
     if (!audioCtx) return;
     const t = audioCtx.currentTime;
-    const p = hornProfiles[vehicleType] || hornProfiles.standard;
+    const p = Object.prototype.hasOwnProperty.call(hornProfiles, vehicleType)
+      ? hornProfiles[vehicleType]
+      : hornProfiles.standard;
     const release = p.air ? 0.14 : 0.07;
-    const end = t + p.dur;
+    const end = t + Math.max(0.12, p.dur * length);
     const stopAt = end + release + 0.05;
 
     const panner = createPanner(2, 60, 'inverse', buses.sfx);

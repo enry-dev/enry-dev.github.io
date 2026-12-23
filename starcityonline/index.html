@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="it">
 
 <head>
@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/workshop.css">
   <link rel="stylesheet" href="css/mods.css">
+  <script src="js/error-screen.js"></script>
   <link rel="icon" type="image/png" href="images/favicon/favicon-96x96.png?v=6.0" sizes="96x96" />
   <link rel="icon" type="image/svg+xml" href="images/favicon/favicon.svg?v=6.0" />
   <link rel="shortcut icon" href="images/favicon/favicon.ico?v=6.0" />
@@ -79,8 +80,8 @@
   </div>
 
   <div id="busted-overlay">
-    <h2 id="busted-title">BUSTED</h2>
-    <div style="opacity:0.8;margin-top:8px;">Hai perso metà dei tuoi contanti...</div>
+    <h2 id="busted-title">MORTO</h2>
+    <div id="busted-message" style="opacity:0.8;margin-top:8px;">Hai perso metà dei tuoi contanti...</div>
   </div>
 
   <div id="pause-overlay" aria-label="Menu pausa">
@@ -114,20 +115,20 @@
 
   <div id="hud" style="display:none;">
     <div id="mp-hud" class="hud-panel"></div>
-    <div id="top-left" class="hud-panel">
-      <div class="bar-row"><span class="bar-label">❤</span>
+    <div id="top-left">
+      <div id="health-status" class="bar-row hud-panel"><span class="bar-label">❤</span>
         <div class="bar-bg">
           <div class="bar-fill" id="health-fill" style="width:100%;"></div>
         </div>
       </div>
-      <div id="car-status">
+      <div id="weapon-wrap" class="hud-panel"><span id="weapon-label">Pistola</span><span id="ammo-label">12 / 12</span></div>
+      <div id="car-status" class="hud-panel">
         <div class="car-status-label">AUTO <span id="car-health-pct">100%</span></div>
         <div class="bar-bg">
           <div class="bar-fill" id="car-health-fill" style="width:100%;"></div>
         </div>
         <div class="car-max-speed">VELOCITA MAX <strong id="car-max-speed">272 KM/H</strong></div>
       </div>
-      <div id="weapon-wrap" class="hud-panel"><span id="weapon-label">Pistola</span><span id="ammo-label">12 / 12</span></div>
     </div>
 
     <div id="top-right" class="hud-panel">
@@ -162,8 +163,8 @@
       <div id="debug-readout"></div>
     </div>
     <div id="toast"></div>
-    <div id="controls-hint">W/S/A/D muovi · SHIFT deriva in auto · C suona il clacson · Q impenna (moto, a velocità max) · W W nitro · 0 mano libera · Tasto sinistro spara/pugno · E entra/esci/trascina il civile · Mouse guarda · Tasto destro mira · 1-5 cambia arma</div>
-    <div id="inventory-bar" class="hud-panel" aria-label="Inventario">
+    <div id="controls-hint">W/S/A/D muovi · SHIFT deriva in auto · C suona il clacson · Q impenna (moto, a velocità max) · W W nitro · 0 mano libera · Tasto sinistro spara/pugno/usa oggetto · E entra/esci/trascina il civile · Mouse guarda · Rotella / 1-6 cambia oggetto · Tasto destro mira</div>
+    <div id="inventory-bar" class="hud-panel" aria-label="Inventario" aria-hidden="true">
         <div class="inventory-slot" data-weapon="pistol" aria-label="Slot 1: Pistola">
           <span class="inventory-number">1</span>
           <img class="weapon-pixel" src="images/weapons/pistol.png" alt="" aria-hidden="true">
@@ -184,6 +185,14 @@
           <span class="inventory-number">5</span>
           <img class="weapon-pixel" src="images/weapons/dynamite.png" alt="" aria-hidden="true">
         </div>
+    </div>
+    <div id="weapon-wheel" role="group" aria-label="Selettore armi" aria-hidden="true">
+      <div id="weapon-wheel-items"></div>
+      <div id="weapon-wheel-center">
+        <span class="weapon-wheel-center-label">ARMA SELEZIONATA</span>
+        <strong id="weapon-wheel-current" aria-live="polite">Pistola</strong>
+        <span id="weapon-wheel-ammo">12 / 12</span>
+      </div>
     </div>
     <div id="command-console" class="hud-panel" aria-label="Console comandi">
       <div class="console-label">CONSOLE</div>
@@ -239,14 +248,23 @@
   </div>
 
   <div id="mp-panel">
-    <b>MULTIPLAYER</b><p id="mp-status">Crea una partita o entra con un codice.</p>
+    <img id="mp-logo" src="images/starcityonline.png" alt="Star City Multiplayer">
     <input id="mp-name" type="text" maxlength="16" placeholder="IL TUO NOME">
-    <div id="mp-new">
-      <button id="mp-host" type="button" class="mp-wide mp-main">CREA PARTITA</button>
-      <label><input id="mp-pvp" type="checkbox" checked> I giocatori possono ferirsi</label>
+    
+    <div class="mp-options">
+      <section class="mp-option mp-join">
+        <h3 id="mp-join-title">UNISCITI ALLA PARTITA</h3>
+        <div class="mp-row">
+          <input id="mp-in" maxlength="5" placeholder="CODICE">
+          <button id="mp-ok" type="button" class="mp-main">ENTRA</button>
+        </div>
+      </section>
+      <section id="mp-new" class="mp-option mp-create">
+        <h3>CREA LA PARTITA</h3>
+        <button id="mp-host" type="button" class="mp-wide mp-main">CREA PARTITA</button>
+      </section>
     </div>
-    <div class="mp-row"><input id="mp-in" maxlength="5" placeholder="CODICE"><button id="mp-ok" type="button">ENTRA</button></div>
-    <button id="mp-play" type="button" class="mp-wide mp-main" hidden>▶ INIZIA A GIOCARE</button>
+    <p id="mp-status" role="status" aria-live="polite" hidden></p>
     <button id="mp-copy" type="button" class="mp-wide" hidden>COPIA LINK DI INVITO</button>
     <button id="mp-close" type="button" class="mp-wide">CHIUDI</button>
   </div>
@@ -263,6 +281,7 @@
   <script src="js/police.js"></script>
   <script src="js/combat.js"></script>
   <script src="js/physics.js"></script>
+  <script src="js/traffic-ai.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="js/multiplayer.js"></script>
   <script src="js/init.js"></script>

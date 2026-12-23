@@ -422,7 +422,7 @@ function start() {
   if (document.pointerLockElement) document.exitPointerLock();
   // #cg è stato fuso dentro #vig: un solo layer a schermo intero invece di due
   document.body.insertAdjacentHTML('beforeend', `<style id="trailer-styles">
-    #hud,#workshop-prompt,#busted-overlay,#pause-overlay,#workshop-hud,#hud #controls-hint,#hud #inventory-bar,#hud #command-console,#hud #pause-button,#hud #mobile-controls,#hud .version-label,#hud #weapon-wrap,#hud #lock-hint,#hud #crosshair,#hud #mission-text,#hud #toast,#hud #mode-badge,#hud #debug-panel{display:none!important}
+    #hud,#workshop-prompt,#busted-overlay,#pause-overlay,#workshop-hud,#hud #controls-hint,#hud #inventory-bar,#hud #weapon-wheel,#hud #command-console,#hud #pause-button,#hud #mobile-controls,#hud .version-label,#hud #weapon-wrap,#hud #lock-hint,#hud #crosshair,#hud #mission-text,#hud #toast,#hud #mode-badge,#hud #debug-panel{display:none!important}
     .tb{position:fixed;left:0;right:0;height:9vh;background:#000;z-index:60;pointer-events:none}
     #fl{position:fixed;inset:0;background:#fff;opacity:0;z-index:61;pointer-events:none}
     #vig{position:fixed;inset:0;background:radial-gradient(ellipse at center,transparent 52%,rgba(0,0,0,.6) 100%),linear-gradient(180deg,rgba(20,60,130,.10),rgba(0,0,0,0) 45%,rgba(255,120,40,.08));opacity:.4;transition:opacity .4s;z-index:58;pointer-events:none}

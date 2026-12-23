@@ -14,9 +14,7 @@ function collidesBuilding(x, z, margin) {
   return false;
 }
 
-// prova a muoversi da (px,pz) di (dx,dz); se sbatte contro un palazzo, scivola
-// lungo la parete invece di fermarsi di scatto (così nessuno attraversa i muri)
-function collidesBuildingForVehicle(vehicle, x, z) {
+function vehicleOverlapsBuilding(vehicle, building, x, z) {
   const sin = Math.sin(vehicle.rotation.y);
   const cos = Math.cos(vehicle.rotation.y);
   const {halfWidth, halfLength} = getVehicleCollisionSize(vehicle);
@@ -24,22 +22,22 @@ function collidesBuildingForVehicle(vehicle, x, z) {
   const projectionX = halfWidth * Math.abs(cos) + halfLength * Math.abs(sin);
   const projectionZ = halfWidth * Math.abs(sin) + halfLength * Math.abs(cos);
 
-  for (const building of buildingsAABB) {
-    const buildingTop = Number.isFinite(building.maxY) ? building.maxY : 3.2;
-    if (vehicle.userData.flyEnabled && vehicle.position.y > buildingTop + 0.5) continue;
+  const buildingTop = Number.isFinite(building.maxY) ? building.maxY : 3.2;
+  if (vehicle.userData.flyEnabled && vehicle.position.y > buildingTop + 0.5) return false;
 
-    const halfX = (building.maxX - building.minX) / 2;
-    const halfZ = (building.maxZ - building.minZ) / 2;
-    const deltaX = center.x - (building.minX + building.maxX) / 2;
-    const deltaZ = center.z - (building.minZ + building.maxZ) / 2;
+  const halfX = (building.maxX - building.minX) / 2;
+  const halfZ = (building.maxZ - building.minZ) / 2;
+  const deltaX = center.x - (building.minX + building.maxX) / 2;
+  const deltaZ = center.z - (building.minZ + building.maxZ) / 2;
 
-    if (Math.abs(deltaX * sin + deltaZ * cos) > halfLength + halfX * Math.abs(sin) + halfZ * Math.abs(cos)) continue;
-    if (Math.abs(deltaX * cos - deltaZ * sin) > halfWidth + halfX * Math.abs(cos) + halfZ * Math.abs(sin)) continue;
-    if (Math.abs(deltaX) > projectionX + halfX) continue;
-    if (Math.abs(deltaZ) > projectionZ + halfZ) continue;
-    return true;
-  }
-  return false;
+  return Math.abs(deltaX * sin + deltaZ * cos) <= halfLength + halfX * Math.abs(sin) + halfZ * Math.abs(cos) &&
+    Math.abs(deltaX * cos - deltaZ * sin) <= halfWidth + halfX * Math.abs(cos) + halfZ * Math.abs(sin) &&
+    Math.abs(deltaX) <= projectionX + halfX &&
+    Math.abs(deltaZ) <= projectionZ + halfZ;
+}
+
+function collidesBuildingForVehicle(vehicle, x, z) {
+  return buildingsAABB.some(building => vehicleOverlapsBuilding(vehicle, building, x, z));
 }
 
 function vehiclePositionIsOccupied(vehicle, x, z) {
@@ -66,18 +64,62 @@ function findSafeVehiclePosition(vehicle, candidateFactory, attempts = 60) {
 function recoverVehicleFromBuilding(vehicle) {
   if (!collidesBuildingForVehicle(vehicle, vehicle.position.x, vehicle.position.z)) return;
   const origin = {x: vehicle.position.x, z: vehicle.position.z};
-  const safe = findSafeVehiclePosition(vehicle, attempt => {
-    const directionCount = 24;
-    const angle = (attempt % directionCount) * (Math.PI * 2 / directionCount);
-    const distance = 0.15 + Math.floor(attempt / directionCount) * 0.15;
-    return {x: origin.x + Math.cos(angle) * distance, z: origin.z + Math.sin(angle) * distance};
-  }, 240);
+  const {halfWidth, halfLength} = getVehicleCollisionSize(vehicle);
+  const sin = Math.sin(vehicle.rotation.y);
+  const cos = Math.cos(vehicle.rotation.y);
+  const projectionX = halfWidth * Math.abs(cos) + halfLength * Math.abs(sin);
+  const projectionZ = halfWidth * Math.abs(sin) + halfLength * Math.abs(cos);
+  const center = getVehicleCollisionCenter(vehicle);
+  const intersecting = buildingsAABB.filter(building =>
+    vehicleOverlapsBuilding(vehicle, building, origin.x, origin.z));
+  const candidates = [];
+
+  intersecting.forEach(building => {
+    candidates.push(
+      {x: origin.x + building.minX - projectionX - 0.05 - center.x, z: origin.z},
+      {x: origin.x + building.maxX + projectionX + 0.05 - center.x, z: origin.z},
+      {x: origin.x, z: origin.z + building.minZ - projectionZ - 0.05 - center.z},
+      {x: origin.x, z: origin.z + building.maxZ + projectionZ + 0.05 - center.z}
+    );
+  });
+  candidates.sort((a, b) => (a.x - origin.x) ** 2 + (a.z - origin.z) ** 2 -
+    ((b.x - origin.x) ** 2 + (b.z - origin.z) ** 2));
+
+  let safe = candidates.find(candidate =>
+    !collidesBuildingForVehicle(vehicle, candidate.x, candidate.z) &&
+      !vehiclePositionIsOccupied(vehicle, candidate.x, candidate.z));
+  if (!safe) {
+    safe = candidates.find(candidate =>
+      !collidesBuildingForVehicle(vehicle, candidate.x, candidate.z));
+  }
+  if (!safe) {
+    const directionCount = 16;
+    for (let distance = 0.5; distance <= 12 && !safe; distance += 0.5) {
+      for (let i = 0; i < directionCount; i++) {
+        const angle = (i / directionCount) * Math.PI * 2;
+        const candidate = {
+          x: origin.x + Math.cos(angle) * distance,
+          z: origin.z + Math.sin(angle) * distance
+        };
+        if (!collidesBuildingForVehicle(vehicle, candidate.x, candidate.z)) {
+          safe = candidate;
+          break;
+        }
+      }
+    }
+  }
+
   if (safe) vehicle.position.set(safe.x, vehicle.position.y, safe.z);
   vehicle.userData.vx = 0;
   vehicle.userData.vz = 0;
 }
 
 function slideMove(px, pz, dx, dz, margin, vehicle = null) {
+  if (vehicle && collidesBuildingForVehicle(vehicle, px, pz)) {
+    recoverVehicleFromBuilding(vehicle);
+    px = vehicle.position.x;
+    pz = vehicle.position.z;
+  }
   const collides = (x, z) => vehicle ? collidesBuildingForVehicle(vehicle, x, z) : collidesBuilding(x, z, margin);
   const nx = px + dx, nz = pz + dz;
   if (!collides(nx, nz)) return {x: nx, z: nz, blocked: false};
@@ -335,13 +377,15 @@ function resolveVehicleCollisions(dt) {
     if (v.userData.hornReaction) {
       const reaction = v.userData.hornReaction;
       reaction.delay -= dt;
-      if (reaction.delay <= 0) {
-        playVehicleHorn(v.position);
+      if (!v.userData.hasDriver || v.userData.isWrecked) {
+        v.userData.hornReaction = null;   // autista morto o sceso: niente clacson
+      } else if (reaction.delay <= 0) {
+        playVehicleHorn(v.position, v.userData.vehicleType, reaction.length);
         reaction.honksRemaining--;
         if (reaction.honksRemaining <= 0) {
           v.userData.hornReaction = null;
         } else {
-          reaction.delay = 0.32 + Math.random() * 0.22;
+          reaction.delay = (v.userData.vehicleType === 'closedTruck' ? 0.95 : 0.55) * (reaction.length || 1) + 0.1 + Math.random() * 0.15;
         }
       }
     }

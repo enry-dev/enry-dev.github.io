@@ -524,9 +524,17 @@ function closePanel() {
   panel.classList.remove('visible');
 }
 
-function canOpenPanel() {
+function canOpenPanel(event) {
   const overlay = $('start-overlay');
-  return !running && !startInProgress && overlay && overlay.style.display !== 'none';
+  const multiplayerPanel = $('mp-panel');
+  const activeElement = document.activeElement;
+  const eventTarget = event && event.target;
+  const isTextEntry = element => element instanceof HTMLElement
+    && (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName));
+  const multiplayerVisible = multiplayerPanel && getComputedStyle(multiplayerPanel).display !== 'none';
+  const startMenuVisible = overlay && getComputedStyle(overlay).display !== 'none';
+  return !running && !startInProgress && !multiplayerVisible
+    && !isTextEntry(activeElement) && !isTextEntry(eventTarget) && startMenuVisible;
 }
 
 async function handleFiles(fileList) {
@@ -625,7 +633,7 @@ function setupPanel() {
       if (key === 'escape' || key === 'm') closePanel();
       return;
     }
-    if (key === 'm' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && canOpenPanel()) {
+    if (key === 'm' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && canOpenPanel(e)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       openPanel();

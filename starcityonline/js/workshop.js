@@ -46,15 +46,24 @@ const Workshop = (() => {
     {id: 'champagne', name: 'Champagne', color: 0xe8d3a2, price: 200}
   ];
 
-  // finitura della vernice (metalness / roughness della carrozzeria)
+  // finitura della vernice: colore invariato, cambia la risposta della superficie
   const FINISHES = [
-    {id: 'standard', name: 'Di serie', color: 0x777b82, price: 0},
-    {id: 'opaco', name: 'Opaco', color: 0x55595f, price: 200, metalness: 0.08, roughness: 0.88},
-    {id: 'satinato', name: 'Satinato', color: 0x7d8189, price: 150, metalness: 0.35, roughness: 0.55},
-    {id: 'lucido', name: 'Lucido', color: 0xb5bac2, price: 250, metalness: 0.6, roughness: 0.15},
-    {id: 'metallizzato', name: 'Metallizzato', color: 0xd3d9e2, price: 400, metalness: 0.85, roughness: 0.25},
-    {id: 'cromato', name: 'Cromato', color: 0xf4f8ff, price: 900, metalness: 0.95, roughness: 0.08}
+    {id: 'standard', name: 'Di serie', price: 0},
+    {id: 'opaco', name: 'Opaco', price: 200, metalness: 0.08, roughness: 0.88, bumpScale: 0.014, envMapIntensity: 0.25},
+    {id: 'satinato', name: 'Satinato', price: 150, metalness: 0.35, roughness: 0.55, bumpScale: 0.008, envMapIntensity: 0.45},
+    {id: 'lucido', name: 'Lucido', price: 250, metalness: 0.6, roughness: 0.15, bumpScale: 0.002, envMapIntensity: 0.8},
+    {id: 'metallizzato', name: 'Metallizzato', price: 400, metalness: 0.85, roughness: 0.25, bumpScale: 0.006, envMapIntensity: 1.25},
+    {id: 'cromato', name: 'Cromato', price: 900, metalness: 0.95, roughness: 0.08, bumpScale: 0.001, envMapIntensity: 1.6}
   ];
+  const FINISH_TEXTURE_PROFILES = {
+    opaco: {roughness: [238, 18], bump: [128, 34]},
+    satinato: {roughness: [198, 24], bump: [128, 24]},
+    lucido: {roughness: [220, 12], bump: [128, 8]},
+    metallizzato: {roughness: [190, 22], bump: [128, 20], metalness: [205, 24], flakes: true},
+    cromato: {roughness: [220, 10], metalness: [255, 0]}
+  };
+  const finishTextureCache = new Map();
+  let finishEnvironmentMap = null;
 
   // strisce da corsa su cofano, tetto e baule
   const STRIPES = [
@@ -183,6 +192,12 @@ const Workshop = (() => {
     {id: 'rialzato', name: 'Rialzato', color: 0x7d8189, price: 300, offset: 0.1}
   ];
 
+  // ---- veicoli civili modificati ----------------------------------------
+  const CIVILIAN_MODS = {
+    chance: 0.12,                   // circa 1 civile su 8 gira con un veicolo modificato
+    countWeights: [35, 30, 20, 10, 5]   // probabilità di avere 1, 2, 3, 4 o 5 modifiche
+  };
+
   // ---- stato -------------------------------------------------------------
   let site = null;                // dimensioni dell'officina nel mondo
   let shutter = null;
@@ -215,6 +230,70 @@ const Workshop = (() => {
   // generatore locale: non altera il seed che genera il resto della città
   function localRandom(seed) {
     return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  }
+
+  function finishTexture(base, spread, seed, flakes = false) {
+    const random = localRandom(seed);
+    const texture = canvasTexture(128, 128, ctx => {
+      ctx.fillStyle = `rgb(${base},${base},${base})`;
+      ctx.fillRect(0, 0, 128, 128);
+      const count = flakes ? 1800 : 1400;
+      for (let i = 0; i < count; i++) {
+        const value = Math.max(0, Math.min(255, base + Math.round((random() - 0.5) * spread * 2)));
+        const size = flakes ? 1 + Math.floor(random() * 2) : 1 + Math.floor(random() * 3);
+        ctx.fillStyle = `rgb(${value},${value},${value})`;
+        ctx.fillRect(Math.floor(random() * 128), Math.floor(random() * 128), size, size);
+      }
+      if (flakes) {
+        for (let i = 0; i < 180; i++) {
+          ctx.fillStyle = 'rgb(255,255,255)';
+          ctx.fillRect(Math.floor(random() * 128), Math.floor(random() * 128), 1, 1);
+        }
+      }
+    });
+    texture.encoding = THREE.LinearEncoding;
+    return texture;
+  }
+
+  function finishTextures(id) {
+    if (finishTextureCache.has(id)) return finishTextureCache.get(id);
+    const profile = FINISH_TEXTURE_PROFILES[id];
+    if (!profile) return null;
+
+    const seed = FINISHES.findIndex(item => item.id === id) * 1000 + 101;
+    const textures = {
+      roughnessMap: finishTexture(profile.roughness[0], profile.roughness[1], seed),
+      bumpMap: profile.bump ? finishTexture(profile.bump[0], profile.bump[1], seed + 1) : null,
+      metalnessMap: profile.metalness
+        ? finishTexture(profile.metalness[0], profile.metalness[1], seed + 2, profile.flakes)
+        : null
+    };
+    finishTextureCache.set(id, textures);
+    return textures;
+  }
+
+  function finishEnvironment() {
+    if (finishEnvironmentMap) return finishEnvironmentMap;
+    const faces = Array.from({length: 6}, (_, face) => WorldKit.canvas(128, 128, ctx => {
+      const gradient = ctx.createLinearGradient(0, 0, 0, 128);
+      gradient.addColorStop(0, '#aeb8c2');
+      gradient.addColorStop(0.28, '#343c45');
+      gradient.addColorStop(0.62, '#101419');
+      gradient.addColorStop(1, '#68737d');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 128, 128);
+
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillRect(14 + face * 11 % 54, 18, 12, 72);
+      ctx.fillRect(86 - face * 7 % 45, 28, 8, 52);
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillRect(0, 96, 128, 5);
+    }));
+    finishEnvironmentMap = new THREE.CubeTexture(faces);
+    finishEnvironmentMap.mapping = THREE.CubeReflectionMapping;
+    finishEnvironmentMap.encoding = THREE.sRGBEncoding;
+    finishEnvironmentMap.needsUpdate = true;
+    return finishEnvironmentMap;
   }
 
   function floorTexture() {
@@ -813,7 +892,16 @@ const Workshop = (() => {
         owned: new Set(['paint:originale', 'finish:standard', 'stripes:nessuna', 'rims:serie', 'neon:nessuno',
           'tint:serie', 'spoiler:nessuno', 'kit:nessuno', 'lightbar:nessuna', 'ride:serie', 'flame:arancio']),
         originalColors: (u.bodyMats || []).map(material => material.userData.baseColor.clone()),
-        originalFinish: (u.bodyMats || []).map(material => ({metalness: material.metalness, roughness: material.roughness}))
+        originalFinish: (u.bodyMats || []).map(material => ({
+          metalness: material.metalness,
+          roughness: material.roughness,
+          metalnessMap: material.metalnessMap,
+          roughnessMap: material.roughnessMap,
+          bumpMap: material.bumpMap,
+          bumpScale: material.bumpScale,
+          envMap: material.envMap,
+          envMapIntensity: material.envMapIntensity
+        }))
       };
       UPGRADES.forEach(item => {u.mods[item.id] = 0;});
     }
@@ -878,12 +966,20 @@ const Workshop = (() => {
   function applyFinish(v, id) {
     const mods = getMods(v);
     const finish = FINISHES.find(item => item.id === id);
+    const textures = finishTextures(id);
     const shades = paintShades(v);
     (v.userData.bodyMats || []).forEach((material, i) => {
       if (shades[i] === null) return;
       const base = mods.originalFinish[i];
       material.metalness = finish.metalness !== undefined ? finish.metalness : base.metalness;
       material.roughness = finish.roughness !== undefined ? finish.roughness : base.roughness;
+      material.metalnessMap = textures ? textures.metalnessMap : base.metalnessMap;
+      material.roughnessMap = textures ? textures.roughnessMap : base.roughnessMap;
+      material.bumpMap = textures ? textures.bumpMap : base.bumpMap;
+      material.bumpScale = textures ? finish.bumpScale : base.bumpScale;
+      material.envMap = textures ? finishEnvironment() : base.envMap;
+      material.envMapIntensity = textures ? finish.envMapIntensity : base.envMapIntensity;
+      material.needsUpdate = true;
     });
     mods.finish = id;
   }
@@ -1358,8 +1454,10 @@ const Workshop = (() => {
     const active = current === item.id;
     const status = active ? 'MONTATO' : owned ? 'TUO' : money(item.price);
     const classes = ['ws-swatch', active ? 'is-active' : '', !owned && state.money < item.price ? 'is-locked' : ''].join(' ');
-    const dot = item.color === null || item.color === undefined ? 'ws-dot ws-dot-empty' : 'ws-dot';
-    const style = item.color === null || item.color === undefined ? '' : `style="background:${hex(item.color)}"`;
+    const isFinish = action === 'finish';
+    const dot = isFinish ? `ws-dot ws-finish-dot ws-finish-${item.id}` :
+      item.color === null || item.color === undefined ? 'ws-dot ws-dot-empty' : 'ws-dot';
+    const style = isFinish || item.color === null || item.color === undefined ? '' : `style="background:${hex(item.color)}"`;
     return `<button type="button" class="${classes}" data-action="${action}" data-id="${item.id}">
       <span class="${dot}" ${style}></span><span class="ws-name">${item.name}</span><span class="ws-price">${status}</span></button>`;
   }
@@ -1498,7 +1596,7 @@ const Workshop = (() => {
     camera.clearViewOffset();
     document.body.classList.remove('workshop-open');
     ui.root.classList.remove('visible');
-    showToast('Serranda in apertura: buon viaggio!');
+    showToast('Serranda in apertura');
     const canvas = renderer.domElement;
     if (!isMobileDevice && canvas.requestPointerLock) {
       const request = canvas.requestPointerLock();
@@ -1877,7 +1975,68 @@ const Workshop = (() => {
     animateFlames(v);
   }
 
+  // ---------- civili: ogni tanto uno ha il veicolo modificato ----------
+  const pickRandom = list => list[Math.floor(Math.random() * list.length)];
+
+  // i cerchi si possono cambiare solo sui modelli che usano il materiale di serie
+  function hasStockRims(v) {
+    const standard = getVehicleAssets().rim;
+    let found = false;
+    (v.userData.wheels || []).forEach(wheel => wheel.traverse(part => {
+      if (part.isMesh && part.material === standard) found = true;
+    }));
+    return found;
+  }
+
+  function randomCivilianMods(v, force = false) {
+    if (!force && Math.random() >= CIVILIAN_MODS.chance) return false;
+
+    let roll = Math.random() * CIVILIAN_MODS.countWeights.reduce((a, b) => a + b, 0);
+    let count = 1;
+    for (const weight of CIVILIAN_MODS.countWeights) {
+      roll -= weight;
+      if (roll < 0) break;
+      count++;
+    }
+
+    // estetica: solo quello che si può montare su questo veicolo (la fiamma va col nitro)
+    const cosmetics = Object.keys(COSMETICS).filter(kind => {
+      const cosmetic = COSMETICS[kind];
+      if (kind === 'flame') return false;
+      if (kind === 'rims') return hasStockRims(v);
+      return !cosmetic.supported || cosmetic.supported(v);
+    });
+    const upgrades = UPGRADES.filter(item =>
+      !item.needs && (item.group !== 'wheelie' || supportsWheelie(v))).map(item => item.id);
+
+    const data = {};
+    const take = list => list.splice(Math.floor(Math.random() * list.length), 1)[0];
+    const pool = cosmetics.concat(upgrades);
+    for (let i = 0; i < count && pool.length; i++) {
+      // la prima modifica è sempre estetica, così il veicolo si riconosce a colpo d'occhio
+      const key = i === 0 ? take(cosmetics) : take(pool);
+      if (i === 0) pool.splice(pool.indexOf(key), 1);
+      const cosmetic = COSMETICS[key];
+      if (cosmetic) {
+        // esclude la versione di serie
+        data[key] = pickRandom(cosmetic.list.filter(item => item.price > 0)).id;
+      } else {
+        data[key] = 1 + Math.floor(Math.random() * upgradeById(key).prices.length);
+      }
+    }
+    // chi ha il nitro può avere anche la ricarica e le fiamme colorate
+    if (data.nitro) {
+      if (Math.random() < 0.4) data.nitro_refill = 1 + Math.floor(Math.random() * 2);
+      if (Math.random() < 0.5) data.flame = pickRandom(NITRO_FLAMES).id;
+    }
+
+    netWrite(v, data);
+    if (data.nitro) v.userData.nitroFuel = nitroInfo(v).capacity;
+    return true;
+  }
+
   return {
+    randomCivilianMods,
     net: {read: netRead, write: netWrite, repair, nitro: netNitro},
     build, update, updateCamera, constrainCamera, handleKey, onKeyDown, getPerformance,
     getFovBoost: () => nitroFovBoost,

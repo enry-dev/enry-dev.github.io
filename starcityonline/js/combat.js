@@ -1,6 +1,8 @@
 // INPUT
 // ---------------------------------------------------------------------
 const PUNCHES_TO_KILL = 5;
+const MEDKIT_HEAL_RATE = 12.5;
+let medkitHealing = false;
 
 function handleKeyDown(e) {
   const k = e.key.toLowerCase();
@@ -17,7 +19,8 @@ function handleKeyDown(e) {
   }
   if (k === 'c') {
     if (!e.repeat && running && !paused && mode === 'car' && !car.userData.isWrecked) {
-      playVehicleHorn(car.position);
+      playVehicleHorn(car.position, car.userData.vehicleType);
+      if (window.StarCityMultiplayer) window.StarCityMultiplayer.honk();
     }
     return;
   }
@@ -138,7 +141,48 @@ function placePlayerBesideVehicle(vehicle, distance) {
   player.position.set(vehicle.position.x, 0, vehicle.position.z);
 }
 
+function useMedkit() {
+  if (medkitHealing) {
+    showToast('Medikit già in uso');
+    return;
+  }
+  if (state.health >= 100) {
+    showToast('Salute già al massimo');
+    return;
+  }
+  if (ammo.medkit <= 0) {
+    playEmptyAmmoSound();
+    showToast('Medikit esaurito');
+    return;
+  }
+
+  ammo.medkit--;
+  medkitHealing = true;
+  updateAmmoHUD();
+  showToast('Medikit attivato: cura in corso');
+}
+
+function updateMedkitHealing(dt) {
+  if (!medkitHealing) return;
+  if (state.health >= 100) {
+    medkitHealing = false;
+    updateAmmoHUD();
+    return;
+  }
+
+  state.health = Math.min(100, state.health + MEDKIT_HEAL_RATE * dt);
+  if (state.health >= 100) {
+    medkitHealing = false;
+    updateAmmoHUD();
+    showToast('Salute ripristinata');
+  }
+}
+
 function fireWeapon() {
+  if (currentWeapon === 'medkit') {
+    useMedkit();
+    return;
+  }
   if (currentWeapon === 'unarmed') {
     throwPunch();
     return;
@@ -165,6 +209,7 @@ function fireWeapon() {
   const origin = camera.position.clone();
 
   playGunshot(currentWeapon);
+  frightenDrivers(mode === 'car' ? car.position : player.position, 25);
 
   for (let pellet = 0; pellet < weapon.pellets; pellet++) {
     const dir = spreadDir(aimDir, weapon.spread);
@@ -419,6 +464,7 @@ function destroyStructureAt(position, radius) {
 function explodeDynamite(position) {
   const explosionRadius = 8;
   createExplosionEffect(position);
+  frightenDrivers(position, 35);
   createEnvironmentDamageMark(position, explosionRadius);
   destroyStructureAt(position, explosionRadius);
 
@@ -472,6 +518,7 @@ function updateExplosionEffects(dt) {
 function reloadWeapon() {
   const weaponKey = currentWeapon;
   const weapon = WEAPONS[weaponKey];
+  if (weapon.consumable) return;
   if (isReloading || ammo[weaponKey] >= weapon.magazine) return;
   isReloading = true;
   const token = ++reloadToken;

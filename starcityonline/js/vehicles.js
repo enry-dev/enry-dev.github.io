@@ -194,6 +194,21 @@ function addVehicleWheels(group, positions, radius, width) {
 //   updateVehicleDynamics(car, dt, carSpeed, steerInput -1..1 (+ = sinistra), accel)
 // Per le moto: u.leanScale (negativo) = inclinazione in curva, u.rollScale = beccheggio.
 // Se il segno dello sterzo del giocatore ti risulta invertito, cambia il segno a leanScale.
+function updateVehicleLean(vehicle, dt, speed, steer = 0) {
+  const u = vehicle.userData;
+  const ch = u.chassis;
+  if (!ch) return;
+
+  const isBike = u.isBike && !u.isQuad;
+  const rollScale = u.rollScale === undefined ? 1 : u.rollScale;
+  const leanScale = u.leanScale === undefined ? rollScale : u.leanScale;
+  const speedFactor = Math.min(1, Math.abs(speed) / (isBike ? 20 : 25));
+  const targetRoll = steer * speedFactor * (isBike ? 0.07 : 0.05) * leanScale;
+  const blend = Math.min(1, dt * 6);
+  u.roll = (u.roll || 0) + (targetRoll - (u.roll || 0)) * blend;
+  ch.rotation.z = u.roll;
+}
+
 function updateVehicleDynamics(vehicle, dt, speed, steer = 0, accel = 0) {
   const u = vehicle.userData;
   if (u.isWrecked || !u.wheels) return;
@@ -207,14 +222,10 @@ function updateVehicleDynamics(vehicle, dt, speed, steer = 0, accel = 0) {
   const ch = u.chassis;
   if (ch) {
     const rs = u.rollScale === undefined ? 1 : u.rollScale;
-    const ls = u.leanScale === undefined ? rs : u.leanScale;
-    const sp = Math.min(1, Math.abs(speed) / 25);
-    const tRoll = s * sp * 0.05 * ls;
     const tPitch = -Math.max(-1, Math.min(1, accel / 25)) * 0.04 * rs;
+    updateVehicleLean(vehicle, dt, speed, s);
     const k = Math.min(1, dt * 6);
-    u.roll = (u.roll || 0) + (tRoll - (u.roll || 0)) * k;
     u.pitch = (u.pitch || 0) + (tPitch - (u.pitch || 0)) * k;
-    ch.rotation.z = u.roll;
     ch.rotation.x = u.pitch;
   }
 }
@@ -2041,7 +2052,7 @@ function trafficIntersectionLimit(vehicle, now) {
 
 // Ostacolo piu' vicino davanti (dir=1) o dietro (dir=-1) al veicolo.
 // Usa le dimensioni reali (anche camion/moto) e la velocita' dell'ostacolo.
-function scanTrafficObstacle(v, dir = 1) {
+function scanTrafficObstacle(v, dir = 1, ignore = null) {
   const u = v.userData;
   const rot = v.rotation.y;
   const fx = Math.sin(rot) * dir, fz = Math.cos(rot) * dir;
@@ -2054,6 +2065,7 @@ function scanTrafficObstacle(v, dir = 1) {
   const res = {dist: Infinity, speed: 0, obj: null};
 
   const consider = (px, pz, extAlong, extLat, oSpeed, obj) => {
+    if (obj === ignore) return;
     const rx = px - center.x, rz = pz - center.z;
     const along = rx * fx + rz * fz;
     if (along < 0.2) return;
@@ -2063,7 +2075,7 @@ function scanTrafficObstacle(v, dir = 1) {
     res.dist = d; res.speed = oSpeed; res.obj = obj;
   };
 
-  for (const o of worldVehicles) {
+  for (const o of trafficBodies()) {
     if (o === v) continue;
     const size = getVehicleCollisionSize(o);
     const c = getVehicleCollisionCenter(o);
@@ -2087,7 +2099,7 @@ function trafficCanOvertake(vehicle, blockerObj) {
   const lane = trafficLaneOffset(vehicle);
   const fx = Math.sin(vehicle.rotation.y), fz = Math.cos(vehicle.rotation.y);
   const lx = fz, lz = -fx;                              // sinistra
-  for (const o of worldVehicles) {
+  for (const o of trafficBodies()) {
     if (o === vehicle || o === blockerObj) continue;
     const rx = o.position.x - vehicle.position.x, rz = o.position.z - vehicle.position.z;
     const along = rx * fx + rz * fz;
@@ -2255,6 +2267,9 @@ function spawnCivilianCars(n, candidateFactory = randomParkingSpot, forcedType =
         : 18 + Math.random() * 8;
     }
 
+    // ogni tanto il civile ha un veicolo modificato in officina
+    if (withDrivers) Workshop.randomCivilianMods(v);
+
     worldVehicles.push(v);
   }
 }
@@ -2295,7 +2310,7 @@ function updateTraffic(dt) {
     if (!u.nextScan || now >= u.nextScan) {
       u.nextScan = now + 0.08 + Math.random() * 0.05;
       u.scanTime = now;
-      u.obstacle = scanTrafficObstacle(v, 1);
+      u.obstacle = scanTrafficObstacle(v, 1, u.overtakeObj);
     }
 
     // --- waypoint: arrivo (o superato) -> prossimo -------------------------
@@ -2303,24 +2318,27 @@ function updateTraffic(dt) {
     let wp = u.waypoint;
     let dx = wp.x - v.position.x, dz = wp.z - v.position.z;
     let dist = Math.hypot(dx, dz);
-    if (!reversing && (dist < Math.max(3.5, Math.abs(prev) * dt * 2) || (dist < 12 && dx * fx + dz * fz < 0))) {
+    if (!reversing && (dist < Math.max(wp.turn ? 1.5 : 3.5, Math.abs(prev) * dt * 2) ||
+        (dist < 12 && dx * fx + dz * fz < 0))) {
       advanceTrafficRoute(v);
       wp = u.waypoint;
       dx = wp.x - v.position.x; dz = wp.z - v.position.z;
       dist = Math.hypot(dx, dz);
     }
 
-    // --- sorpasso di ostacolo fermo: il bersaglio si sposta nella corsia opposta
+    // --- aggiramento di un ostacolo fermo (vedi traffic-ai.js)
     let aimX = wp.x, aimZ = wp.z;
-    if (u.overtakeObj) {
-      const oo = u.overtakeObj;
-      const along = (oo.position.x - v.position.x) * fx + (oo.position.z - v.position.z) * fz;
-      if (!oo.parent || now > u.overtakeUntil || wp.turn || along < -(me.halfLength + 4.5)) {
-        u.overtakeObj = null;
-      } else {
-        aimX += u.hz * lane * 1.7;
-        aimZ -= u.hx * lane * 1.7;
-      }
+    // la svolta blocca la manovra solo quando l'incrocio e' davvero vicino
+    const turningSoon = !!wp.turn && (trafficNodeCoord(u.tI) - v.position.x) * u.hx +
+      (trafficNodeCoord(u.tJ) - v.position.z) * u.hz < ROAD_WIDTH / 2 + 7;
+    const pass = updateOvertake(v, now, turningSoon);
+    if (pass) { aimX = pass.aimX; aimZ = pass.aimZ; }
+
+    // --- sirene: accosta a destra per far passare la volante ---------------
+    const yielding = shouldYieldToSiren(v, dt) && !wp.turn && !u.overtakeObj && !(u.panic > 0);
+    if (yielding) {
+      aimX -= u.hz * 1.4;
+      aimZ += u.hx * 1.4;
     }
 
     let diff = Math.atan2(aimX - v.position.x, aimZ - v.position.z) - v.rotation.y;
@@ -2330,7 +2348,10 @@ function updateTraffic(dt) {
     // --- velocita' desiderata -----------------------------------------------
     const panicking = (u.panic || 0) > 0;
     if (panicking) u.panic -= dt;
-    const base = u.driveSpeed * vehicleSpeedMult(v) * (panicking ? 1.35 : 1);
+    // modifiche d'officina: nel traffico l'effetto è attenuato per restare guidabile
+    const perf = u.mods ? Workshop.getPerformance(v, false) : null;
+    const boost = key => perf ? 1 + (perf[key] - 1) * 0.6 : 1;
+    const base = u.driveSpeed * boost('speed') * vehicleSpeedMult(v) * (panicking ? 1.35 : 1);
 
     let target = base * (1 - 0.6 * Math.min(1, Math.abs(diff) / 1.2));   // rallenta in curva
     if (wp.turn === 1) target = Math.min(target, 7 + dist * 0.7);        // si avvicina all'incrocio per girare
@@ -2338,18 +2359,29 @@ function updateTraffic(dt) {
 
     const nodeCap = trafficIntersectionLimit(v, now);                    // precedenze agli incroci
     target = Math.min(target, nodeCap);
+    u.nodeCap = nodeCap;
+    u.idleTime = Math.abs(prev) < 0.6 ? (u.idleTime || 0) + dt : 0;
+    if (yielding) target = Math.min(target, 5);
+    updateDriverHorn(v, dt, nodeCap);
 
     // distanza di sicurezza e frenata progressiva dietro chi precede
     const ob = u.obstacle;
     const blocker = ob && ob.dist < Infinity ? ob.obj : null;
+    const bu = blocker && blocker.userData;
+    const isVehicle = !!(bu && bu.collisionRadius !== undefined);
+    const live = isVehicle && bu.hasDriver && bu.driverMesh !== player && !bu.isWrecked &&
+      !isStrandedDriver(blocker);
+    const queuedBehindLiveVehicle = live &&
+      Math.cos(blocker.rotation.y - v.rotation.y) > 0.7;
     if (blocker && !reversing) {
       const travelled = Math.max(0, prev) * Math.max(0, now - (u.scanTime || now)) * 0.5;
       const gap = ob.dist - travelled - me.halfLength - 1.2;
       const decel = (u.brakeRate || 28) * 0.55;
       let allowed = gap > 0 ? ob.speed * 0.85 + Math.sqrt(2 * decel * gap) : ob.speed * 0.6;
-      if (u.overtakeObj && blocker === u.overtakeObj) allowed = Math.max(allowed, gap > 1 ? 1.8 : 0);
       target = Math.min(target, allowed);
     }
+
+    if (pass) target = Math.min(target, pass.cap);
 
     // --- incastri: attesa, retromarcia a priorita', sorpasso, rimedi -------
     const wantsToMove = base > 3 && nodeCap > 0.5;
@@ -2357,8 +2389,11 @@ function updateTraffic(dt) {
       if (wantsToMove && target < 0.6 && Math.abs(prev) < 1) u.stuck = (u.stuck || 0) + dt;
       else u.stuck = Math.max(0, (u.stuck || 0) - dt * 2);
     }
-    if (wantsToMove && Math.abs(prev) < 1.2) u.stuckTotal = (u.stuckTotal || 0) + dt;
-    else if (Math.abs(prev) > 3) u.stuckTotal = Math.max(0, (u.stuckTotal || 0) - dt * 3);
+    if (wantsToMove && Math.abs(prev) < 1.2 && !queuedBehindLiveVehicle) {
+      u.stuckTotal = (u.stuckTotal || 0) + dt;
+    } else if (Math.abs(prev) > 3 || queuedBehindLiveVehicle) {
+      u.stuckTotal = Math.max(0, (u.stuckTotal || 0) - dt * 3);
+    }
 
     // attesa a un incrocio troppo a lungo: ignora le precedenze per un po'
     if (nodeCap <= 0.5 && Math.abs(prev) < 1) {
@@ -2369,15 +2404,11 @@ function updateTraffic(dt) {
     }
 
     if ((u.stuck || 0) > 0.8 && !u.overtakeObj && !reversing && now >= (u.nextEscape || 0)) {
-      const bu = blocker && blocker.userData;
-      const isVehicle = !!(bu && bu.collisionRadius !== undefined);
-      const live = isVehicle && bu.hasDriver && !bu.isWrecked;
-      if (blocker && !live && u.stuck > (isVehicle ? 1.2 : 4) + u.prio && !wp.turn &&
-          trafficCanOvertake(v, blocker)) {
-        u.overtakeObj = blocker;                    // auto ferma / relitto / pedone: gira intorno
-        u.overtakeUntil = now + 7;
+      if (blocker && !live && u.stuck > (isVehicle ? 1.2 : 3) + (u.prio || 0) && !turningSoon &&
+          startOvertake(v, blocker, now)) {
         u.stuck = 0;
-      } else if (isVehicle && u.stuck > 2 + u.prio * 2.5) {
+        u.nextScan = 0;
+      } else if (isVehicle && !queuedBehindLiveVehicle && u.stuck > 2 + u.prio * 2.5) {
         // frontale o ingorgo: cede chi ha meno priorita' (tempi sfalsati)
         if (scanTrafficObstacle(v, -1).dist > me.halfLength + 3) u.reverseTimer = 0.7 + Math.random() * 0.7;
         u.stuck = 0;
@@ -2388,13 +2419,22 @@ function updateTraffic(dt) {
     // incastrato da troppo: area di collisione ridotta, poi ricollocamento
     if ((u.stuckTotal || 0) > 16) {
       const far = !player || Math.hypot(v.position.x - player.position.x, v.position.z - player.position.z) > 45;
-      if ((far || u.stuckTotal > 26) && relocateTrafficVehicle(v)) continue;
+      if (!queuedBehindLiveVehicle && (far || u.stuckTotal > 26) && relocateTrafficVehicle(v)) continue;
     }
     const squeeze = (u.stuckTotal || 0) > 8 ? 0.55 : 1;
 
     // --- retromarcia di recupero ---------------------------------------------
     let steerDir = 1;
-    if (reversing) {
+    if (pass && pass.reverse) {
+      u.reverseTimer = 0;
+      steerDir = 1;                                  // si riallinea alla strada
+      if (scanTrafficObstacle(v, -1).dist < me.halfLength + 1) {
+        target = 0;                                  // coda dietro: manovra stretta sul posto
+        sidestepVehicle(v, pass.shift, dt);
+      } else {
+        target = -3;
+      }
+    } else if (reversing) {
       u.reverseTimer -= dt;
       if (scanTrafficObstacle(v, -1).dist < me.halfLength + 1) {
         u.reverseTimer = 0;                          // dietro e' occupato: non retrocedere
@@ -2405,14 +2445,14 @@ function updateTraffic(dt) {
     }
 
     // --- accelerazione / frenata ---------------------------------------------
-    const rate = target > prev ? (u.accelRate || 14) : (u.brakeRate || 28);
+    const rate = target > prev ? (u.accelRate || 14) * boost('accel') : (u.brakeRate || 28) * boost('brake');
     const cs = prev + Math.max(-rate * dt, Math.min(rate * dt, target - prev));
     u.currentSpeed = cs;
     u.engineAcceleration = (cs - prev) / Math.max(dt, 0.001);
 
     // lo sterzo agisce in proporzione alla velocita'
     const grip = Math.min(1, Math.abs(cs) / 6 + (u.overtakeObj ? 0.5 : 0.15));
-    v.rotation.y += diff * steerDir * Math.min(1, dt * (u.turnRate || 2.2)) * grip;
+    v.rotation.y += diff * steerDir * Math.min(1, dt * (u.turnRate || 2.2) * boost('turn')) * grip;
 
     const step = cs * dt;
     const mv = slideMove(v.position.x, v.position.z, Math.sin(v.rotation.y) * step, Math.cos(v.rotation.y) * step,
@@ -2423,8 +2463,9 @@ function updateTraffic(dt) {
     if (mv.blocked) {
       u.currentSpeed *= 0.25;
       u.blockedFor = (u.blockedFor || 0) + dt;
-      u.stuckTotal = (u.stuckTotal || 0) + dt;
+      if (!queuedBehindLiveVehicle) u.stuckTotal = (u.stuckTotal || 0) + dt;
       if (u.blockedFor > 0.4 && !(u.reverseTimer > 0) &&
+          !queuedBehindLiveVehicle &&
           scanTrafficObstacle(v, -1).dist > me.halfLength + 2.5) {
         u.reverseTimer = 0.6 + Math.random() * 0.6;
         u.blockedFor = 0;

@@ -6,6 +6,7 @@ const ROAD_WIDTH = 10;         // larghezza strada
 const CITY_HALF = (BLOCKS * BLOCK_SIZE) / 2;
 const MAX_STARS = 5;
 const MAX_COMMAND_STARS = 20;
+const BUSTED_SCREEN_DURATION = 1800;
 const VEHICLE_HALF_WIDTH = 1.1;
 const VEHICLE_HALF_LENGTH = 2.2;
 const POLICE_BASE_MAX_SPEED = 22;
@@ -144,9 +145,10 @@ const WEAPONS = {
   rifle: {name: 'Fucile d\'Assalto', auto: true, magazine: 24, reloadTime: 1.35, fireDelay: 0.13, spread: 0.015, pellets: 1, range: 140, pedWanted: 2, copWanted: 1, crosshair: 'rifle'},
   shotgun: {name: 'Fucile a Pompa', auto: false, magazine: 6, reloadTime: 1.1, fireDelay: 0.75, spread: 0.11, pellets: 7, range: 30, pedWanted: 3, copWanted: 2, crosshair: 'shotgun'},
   dynamite: {name: 'Dinamite', auto: false, magazine: 1, reloadTime: 1.2, fireDelay: 0.8, explosive: true, crosshair: 'pistol'},
+  medkit: {name: 'Medikit', auto: false, magazine: 1, fireDelay: 0.6, consumable: true, crosshair: 'unarmed'},
   unarmed: {name: 'Mano libera', auto: false, magazine: 0, fireDelay: 0.45, crosshair: 'unarmed'}
 };
-const WEAPON_ORDER = ['pistol', 'smg', 'rifle', 'shotgun', 'dynamite', 'unarmed'];
+const WEAPON_ORDER = ['pistol', 'smg', 'rifle', 'shotgun', 'dynamite', 'medkit', 'unarmed'];
 let currentWeapon = 'pistol';
 const ammo = Object.fromEntries(WEAPON_ORDER.map(key => [key, WEAPONS[key].magazine]));
 let isReloading = false;
@@ -199,7 +201,7 @@ function playWeaponSwitchSound() { GameAudio.playWeaponSwitchSound(); }
 function playCoinPickupSound() { GameAudio.playCoinPickupSound(); }
 function playVehicleEnterSound() { GameAudio.playVehicleEnterSound(); }
 function playVehicleExitSound() { GameAudio.playVehicleExitSound(); }
-function playVehicleHorn(position) { GameAudio.playVehicleHorn(position); }
+function playVehicleHorn(position, vehicleType, length) { GameAudio.playVehicleHorn(position, vehicleType, length); }
 const vehicleAudioForward = new THREE.Vector3();
 function updateVehicleEngine() {
   const listenerPosition = camera ? camera.position : mode === 'car' ? car.position : player.position;

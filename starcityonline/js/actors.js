@@ -628,6 +628,11 @@ function weaponGeometry(weaponKey) {
       [-0.16, 0.16].forEach(x => part([0.07, 0.36, 0.38], [x, 0.075, 0.085], black));
       pieces.push([place(new THREE.CylinderGeometry(0.018, 0.018, 0.22, 6), -0.34, 0.2, 0.085, 0, 0, 0.8), 0x8b7a5a]);
       pieces.push([ActorKit.ball(0.04, -0.42, 0.28, 0.085), 0xffc23a]);
+    } else if (weaponKey === 'medkit') {
+      part([0.42, 0.3, 0.34], [0, 0.08, 0.02], 0xe9ecef);
+      part([0.08, 0.025, 0.24], [0, 0.08, 0.205], red);
+      part([0.025, 0.14, 0.24], [0, 0.08, 0.205], red);
+      part([0.22, 0.035, 0.04], [0, 0.25, -0.04], black);
     }
     return pieces.length ? painted(pieces) : null;
   });

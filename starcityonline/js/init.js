@@ -221,10 +221,10 @@ const GRAPHICS_QUALITY_STORAGE_KEY = 'starcity-graphics-quality';
 // pixelRatio: risoluzione di rendering (null = fino a quella dello schermo)
 // shadowRange: metà lato dell'area con ombre, centrata sul giocatore
 // viewDistance: fine della nebbia; oltre, veicoli e persone non vengono disegnati
-// headlights: fari che illuminano davvero (solo desktop)
+// headlights: fari dinamici, limitati sui dispositivi touch
 const GRAPHICS_QUALITY_SETTINGS = {
   low: {pixelRatio: 0.75, mobilePixelRatio: 0.75, shadows: false, shadowMapSize: 512, shadowRange: 60,
-    viewDistance: 180, headlights: 0, interiorLights: false, effectLights: false, smoke: 24},
+    viewDistance: 180, headlights: 1, interiorLights: false, effectLights: false, smoke: 24},
   medium: {pixelRatio: 1.25, mobilePixelRatio: 1, shadows: true, shadowMapSize: 1024, shadowRange: 75,
     viewDistance: 250, headlights: 3, interiorLights: true, effectLights: false, smoke: 48},
   high: {pixelRatio: null, mobilePixelRatio: 1.5, shadows: true, shadowMapSize: 2048, shadowRange: 130,

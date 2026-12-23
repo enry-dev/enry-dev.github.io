@@ -14,10 +14,28 @@
 
   let myName = '';
   let online = 1, wasRunning = false, isHost = false, peer = null, room = '', busy = false, lastHeard = 0, restore = null, myId = 'host', seq = 0, worldSeq = 0, nextVehicle = 0, mirrored = false;
+  let roomGeneration = '', roomSessionReady = false;
   const peers = new Map();    // id -> connessione
   const remotes = new Map();  // id -> {avatar, state, seen}
-  const PREFIX = 'starcity-v12-';
+  const peerDiagnostics = new Map();
+  const PREFIX = 'starcity-v15-';
   const OPTIONS = {reliable: false, serialization: 'raw'};  // non ordinato: meno attese
+  // ---------- TURN: ponte per le reti che bloccano il collegamento diretto (es. hotspot) ----------
+  // Incolla qui l'indirizzo del tuo Worker (es. https://turn.tuonome.workers.dev)
+  const TURN_URL = 'https://dark-leaf-6a34.pasqualenrico-miccoli.workers.dev/';
+  // se il Worker non risponde restano i server predefiniti di PeerJS
+  async function peerOptions() {
+    if (!TURN_URL) return {};
+    try {
+      const res = await fetch(TURN_URL, {signal: AbortSignal.timeout(5000)});
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const {iceServers} = await res.json();
+      return {config: {iceServers}};
+    } catch (error) {
+      console.warn('TURN non disponibile', error);
+      return {};
+    }
+  }
   const round = n => Math.round(n * 100) / 100;
   const guest = () => !isHost && peers.size > 0;
 
@@ -174,31 +192,198 @@
   // ---------- connessione: nessun host fisso ----------
   // Il mondo lo calcola un giocatore qualsiasi; se esce, subentra in automatico un altro.
   const sleep = ms => new Promise(done => setTimeout(done, ms));
-  const load = () => { try { return JSON.parse(localStorage.getItem('starcity-room-' + room)); } catch (e) { return null; } };
+  const roomStorageKey = () => 'starcity-room-' + room;
+  const load = () => { try { return JSON.parse(localStorage.getItem(roomStorageKey())); } catch (e) { return null; } };
+  const newRoomGeneration = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const clearRoomSave = () => { try { localStorage.removeItem(roomStorageKey()); } catch (e) {} };
+
+  function getPeerDiagnostics(id) {
+    let stats = peerDiagnostics.get(id);
+    if (!stats) {
+      stats = {
+        rttSamples: [], pendingPings: new Map(), pingsSent: 0, timeouts: 0,
+        txPackets: 0, txChars: 0, rxPackets: 0, rxChars: 0, dropped: 0,
+        lastPingAt: 0, lastTxAt: 0, lastRxAt: 0, lastRtcPoll: 0,
+        rtcRtt: null, route: '--', outgoingKbps: null, rtcError: ''
+      };
+      peerDiagnostics.set(id, stats);
+    }
+    return stats;
+  }
+
+  function notePeerTraffic(stats, direction, text) {
+    if (direction === 'tx') {
+      stats.txPackets++;
+      stats.txChars += text.length;
+      stats.lastTxAt = performance.now();
+    } else {
+      stats.rxPackets++;
+      stats.rxChars += text.length;
+      stats.lastRxAt = performance.now();
+    }
+  }
+
+  function receivePeerData(id, conn, text) {
+    const stats = getPeerDiagnostics(id);
+    notePeerTraffic(stats, 'rx', text);
+    const msg = JSON.parse(text);
+    if (msg.k === 'debug-ping') {
+      const reply = JSON.stringify({k: 'debug-pong', t: msg.t});
+      if (conn.open) {
+        conn.send(reply);
+        notePeerTraffic(stats, 'tx', reply);
+      }
+      return;
+    }
+    if (msg.k === 'debug-pong') {
+      if (!stats.pendingPings.delete(msg.t)) return;
+      const rtt = Math.max(0, performance.now() - msg.t);
+      stats.rttSamples.push(rtt);
+      if (stats.rttSamples.length > 12) stats.rttSamples.shift();
+      return;
+    }
+    if (msg.k === 'room-session') {
+      if (!isHost && typeof msg.g === 'string' && msg.g) {
+        const saved = load();
+        if (!saved || saved.generation !== msg.g) clearRoomSave();
+        roomGeneration = msg.g;
+        roomSessionReady = true;
+      }
+      return;
+    }
+    receive(id, msg);
+  }
 
   function wire(conn, asHost) {
     const id = asHost ? conn.peer : 'host';
     const ready = () => {
       peers.set(id, conn);
+      getPeerDiagnostics(id);
       lastWorld = lastHeard = 0;
+      if (asHost && roomGeneration) {
+        const text = JSON.stringify({k: 'room-session', g: roomGeneration});
+        conn.send(text);
+        notePeerTraffic(peerDiagnostics.get(id), 'tx', text);
+      }
       say(running ? 'Collegato.' : 'Collegato! Premi INIZIA A GIOCARE.');
     };
     if (conn.open) ready(); else conn.on('open', ready);
-    conn.on('data', text => receive(id, JSON.parse(text)));
+    conn.on('data', text => receivePeerData(id, conn, text));
     conn.on('close', () => drop(id));
     conn.on('error', () => drop(id));
   }
 
-  const makePeer = id => new Promise((resolve, reject) => {
-    const p = id ? new Peer(id) : new Peer();
+  function refreshRtcDiagnostics(id, conn, stats, now) {
+    const pc = conn.peerConnection || conn._peerConnection;
+    if (!pc || typeof pc.getStats !== 'function' || now - stats.lastRtcPoll < 2000) return;
+    stats.lastRtcPoll = now;
+    pc.getStats().then(report => {
+      if (peerDiagnostics.get(id) !== stats) return;
+      let pair = null;
+      report.forEach(item => {
+        if (item.type === 'candidate-pair' && item.state === 'succeeded' && (item.selected || item.nominated)) {
+          pair = item;
+        }
+      });
+      if (!pair) {
+        stats.route = '--';
+        stats.rtcRtt = null;
+        stats.outgoingKbps = null;
+        return;
+      }
+      const local = pair.localCandidateId ? report.get(pair.localCandidateId) : null;
+      const remote = pair.remoteCandidateId ? report.get(pair.remoteCandidateId) : null;
+      stats.rtcRtt = Number.isFinite(pair.currentRoundTripTime)
+        ? Math.round(pair.currentRoundTripTime * 1000)
+        : null;
+      stats.outgoingKbps = Number.isFinite(pair.availableOutgoingBitrate)
+        ? Math.round(pair.availableOutgoingBitrate / 1000)
+        : null;
+      stats.route = local && remote
+        ? `${local.candidateType || '?'}:${local.protocol || '?'}>${remote.candidateType || '?'}:${remote.protocol || '?'}`
+        : '--';
+      stats.rtcError = '';
+    }).catch(error => {
+      if (peerDiagnostics.get(id) !== stats) return;
+      stats.rtcError = String(error && error.message || error).replace(/\s+/g, ' ').slice(0, 40);
+      console.warn('Statistiche WebRTC non disponibili per il peer ' + id, error);
+    });
+  }
+
+  function getMultiplayerDebugInfo() {
+    if (!room) return '';
+    const now = performance.now();
+    const localId = String(peer && peer.id || myId || '--').slice(0, 18);
+    const lines = [`NET ${isHost ? 'HOST' : 'CLIENT'} ROOM ${room} ID ${localId} PEERS ${peers.size} ONLINE ${online}`];
+    if (!peers.size) {
+      lines.push(`LINK ${busy ? 'RECONNECTING' : isHost ? 'WAITING FOR PLAYER' : 'CONNECTING'}`);
+      return lines.join('\n');
+    }
+
+    peers.forEach((conn, id) => {
+      const stats = getPeerDiagnostics(id);
+      for (const [sentAt] of stats.pendingPings) {
+        if (now - sentAt > 3500) {
+          stats.pendingPings.delete(sentAt);
+          stats.timeouts++;
+        }
+      }
+      if (conn.open && now - stats.lastPingAt >= 1000) {
+        const sentAt = now;
+        const ping = JSON.stringify({k: 'debug-ping', t: sentAt});
+        stats.pendingPings.set(sentAt, sentAt);
+        stats.pingsSent++;
+        stats.lastPingAt = now;
+        conn.send(ping);
+        notePeerTraffic(stats, 'tx', ping);
+      }
+      refreshRtcDiagnostics(id, conn, stats, now);
+
+      const state = remotes.get(id);
+      const name = String(state && state.state && state.state.name || id).replace(/[\r\n]/g, ' ').slice(0, 14);
+      const channel = conn.dataChannel;
+      const pc = conn.peerConnection || conn._peerConnection;
+      const samples = stats.rttSamples;
+      const avg = samples.length ? Math.round(samples.reduce((sum, value) => sum + value, 0) / samples.length) : null;
+      const jitter = samples.length > 1
+        ? Math.round(samples.slice(1).reduce((sum, value, index) => sum + Math.abs(value - samples[index]), 0) / (samples.length - 1))
+        : null;
+      const lastRx = stats.lastRxAt ? ((now - stats.lastRxAt) / 1000).toFixed(1) + 's' : '--';
+
+      lines.push(`${name} ${conn.open ? 'OPEN' : 'CONNECTING'} RTT ${samples.length ? Math.round(samples[samples.length - 1]) : '--'}ms AVG ${avg === null ? '--' : avg} JIT ${jitter === null ? '--' : jitter} LOSS ${stats.timeouts}/${stats.pingsSent}`);
+      lines.push(`  PC ${pc && pc.connectionState || '--'} ICE ${pc && pc.iceConnectionState || '--'} DC ${channel && channel.readyState || '--'}`);
+      lines.push(`  LINK ${stats.route} RTC ${stats.rtcRtt === null ? '--' : stats.rtcRtt + 'ms'} OUT ${stats.outgoingKbps === null ? '--' : stats.outgoingKbps + 'kbps'}`);
+      lines.push(`  DATA ${conn.reliable ? 'RELIABLE' : 'UNORDERED'} BUF ${channel && channel.bufferedAmount || 0} TX ${stats.txPackets}/${stats.txChars} RX ${stats.rxPackets}/${stats.rxChars} DROP ${stats.dropped} LAST ${lastRx}`);
+      if (stats.rtcError) lines.push(`  RTC ERROR ${stats.rtcError}`);
+    });
+    return lines.join('\n');
+  }
+  window.getStarCityMultiplayerDebugInfo = getMultiplayerDebugInfo;
+
+  const makePeer = async id => {
+    const options = await peerOptions();
+    return new Promise((resolve, reject) => {
+    const p = id ? new Peer(id, options) : new Peer(options);
     let opened = false;
     p.on('open', () => { if (!opened) { opened = true; resolve(p); } });
-    p.on('error', e => { if (!opened) { p.destroy(); reject(e); } });
+    p.on('error', e => {
+      if (!opened) { p.destroy(); return reject(e); }
+      // codice preso da un altro mentre ero senza rete: rientro come giocatore
+      if (e.type !== 'unavailable-id' || p !== peer) return;
+      p.destroy();
+      peer = null;
+      isHost = false;
+      peers.clear();
+      peerDiagnostics.clear();
+      [...remotes.keys()].forEach(removeRemote);
+      takeOver();
+    });
     p.on('disconnected', () => setTimeout(() => { if (opened && !p.destroyed) p.reconnect(); }, 1000));
-  });
+    });
+  };
 
   // prende in carico il mondo (riesce solo se nessun altro lo sta già tenendo)
-  async function claim() {
+  async function claim(restoreSnapshot = true) {
     let p;
     try { p = await makePeer(PREFIX + room); } catch (e) { return false; }
     if (peer) peer.destroy();
@@ -207,7 +392,13 @@
     myId = 'host';
     nextVehicle = Math.max(0, ...worldVehicles.map(v => v.userData.netId || 0));
     nextPed = Math.max(0, ...pedestrians.map(q => q.netId || 0));
-    if (!mirrored) restore = load();  // stanza rimasta vuota: si riparte dal salvataggio
+    const saved = restoreSnapshot ? load() : null;
+    restore = restoreSnapshot && !mirrored ? saved : null;
+    roomGeneration = saved && typeof saved.generation === 'string'
+      ? saved.generation
+      : newRoomGeneration();
+    roomSessionReady = true;
+    if (!restoreSnapshot) clearRoomSave();
     mirrored = pedsMirrored = false;
     known.clear();
     worldVehicles.forEach(v => { v.userData.netDriver = v.userData.target = null; });
@@ -218,20 +409,21 @@
   }
 
   async function connect() {
+    roomSessionReady = false;
     let p;
     try { p = await makePeer(); } catch (e) { return false; }
     return new Promise(resolve => {
       const fail = () => { clearTimeout(timer); p.destroy(); resolve(false); };
       const conn = p.connect(PREFIX + room, OPTIONS);
-      const timer = setTimeout(fail, 10000);
+      const timer = setTimeout(fail, 20000);  // col TURN può servire più tempo
       p.on('error', fail);
+      wire(conn, false);
       conn.on('open', () => {
         clearTimeout(timer);
         p.off('error', fail);
         if (peer) peer.destroy();
         peer = p;
         myId = p.id;
-        wire(conn, false);
         resolve(true);
       });
     });
@@ -239,7 +431,7 @@
 
   function opened() {
     try { localStorage.setItem('starcity-last', room); } catch (e) {}
-    if (running) panel.style.display = 'none';
+    if (running) setMultiplayerPanel(false, false);
   }
 
   // in multiplayer le mod non esistono: se ne è già girata una si riparte da una pagina pulita
@@ -261,8 +453,7 @@
     if (!window.Peer) return say('Libreria di rete non caricata: controlla internet.');
     busy = true;
     room = Array.from({length: 5}, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random() * 32 | 0]).join('');
-    pvp = find('mp-pvp').checked;
-    if (await claim()) { input.value = room; opened(); }
+    if (await claim(false)) { input.value = room; opened(); }
     else { room = ''; say('Servizio non raggiungibile, riprova.'); }
     busy = false;
   }
@@ -276,9 +467,8 @@
     busy = true;
     room = code;
     say('Collegamento...');
-    // se la stanza è vuota ma questo dispositivo ha il salvataggio, la riapre
-    if (await connect() || (load() && await claim())) opened();
-    else { room = ''; say('Partita non trovata o rete non compatibile.'); }
+    if (await connect()) opened();
+    else { room = ''; say('Nessuna partita attiva con questo codice.'); }
     busy = false;
   }
 
@@ -444,7 +634,7 @@
 
   // ---------- armi, esplosioni, vita ----------
   const DAMAGE = {unarmed: 10, pistol: 25, smg: 12, rifle: 34, shotgun: 9};  // fucile a pompa: per pallettone
-  let pvp = true, caughtUp = false;
+  let caughtUp = false;
   const blasts = [];
   const arr = v => [v.x, v.y, v.z].map(round);
 
@@ -516,7 +706,6 @@
         sendAll({k: 'shot', o: arr(getWeaponMuzzlePosition()), e: arr(end)});
       }
     }
-    if (!pvp) return;
     hits.forEach((amount, id) => {
       sendAll({k: 'hurt', to: id, by: myName, a: amount});
       showToast(`Colpito ${String(remotes.get(id).state.name).slice(0, 16)}!`);
@@ -525,11 +714,29 @@
 
   // ucciso da un altro giocatore: si va in pezzi come i civili, su tutti gli schermi
   let diedAt = 0;
+  let selfDeathInProgress = false;
+  let selfDeathCameraPose = null;
+  let respawnPending = false;
+  function showLocalDeathAnimation() {
+    if (selfDeathInProgress) return;
+    selfDeathInProgress = true;
+    selfDeathCameraPose = {
+      position: camera.position.clone(),
+      quaternion: camera.quaternion.clone()
+    };
+    const deathCharacter = riding && standIn ? standIn : player;
+    deathCharacter.visible = true;
+    spawnDeathAnimation(deathCharacter);
+    deathCharacter.visible = false;
+    player.visible = false;
+  }
+
   function die() {
     if (performance.now() - diedAt < 1500) return;
     diedAt = performance.now();
-    spawnDeathAnimation(player);
+    showLocalDeathAnimation();
     stopRiding(false);
+    player.visible = false;
     sendAll({k: 'die', id: myId});
   }
 
@@ -576,7 +783,6 @@
     const health = state.health;
     const standing = destructibleStructures.map(b => b.destroyed);
     explode(position);
-    if (position.foreign && !pvp) state.health = health;  // fuoco amico spento
     if (position.foreign && health > 0 && state.health <= 0) die();
     if (isHost) blasts.push([...arr(position), destructibleStructures.findIndex((b, i) => b.destroyed && !standing[i])]);
   };
@@ -759,7 +965,19 @@
   }
 
   const visibility = window.updatePlayerVisibility;
-  window.updatePlayerVisibility = () => { visibility(); if (riding) player.visible = false; };
+  window.updatePlayerVisibility = () => {
+    visibility();
+    if (riding || selfDeathInProgress) player.visible = false;
+  };
+  const updateCamera = window.updateCamera;
+  window.updateCamera = dt => {
+    if (selfDeathCameraPose && selfDeathInProgress) {
+      camera.position.copy(selfDeathCameraPose.position);
+      camera.quaternion.copy(selfDeathCameraPose.quaternion);
+      return;
+    }
+    updateCamera(dt);
+  };
 
   const interact = window.toggleVehicle;
   window.toggleVehicle = () => {
@@ -800,24 +1018,49 @@
   document.addEventListener('DOMContentLoaded', () => {
     const walk = window.updatePlayerFoot, arrest = window.doArrest;
     window.updatePlayerFoot = dt => { if (riding) followRide(); else walk(dt); };
-    window.doArrest = () => { stopRiding(false); arrest(); };
+    window.doArrest = () => {
+      if (state.health <= 0) {
+        if (respawnPending) return;
+        respawnPending = true;
+        showLocalDeathAnimation();
+        Object.keys(keys).forEach(key => {keys[key] = false;});
+        mouseHeld = false;
+        stopRiding(false);
+        showBustedScreen(true);
+        setTimeout(() => {
+          Object.keys(keys).forEach(key => {keys[key] = false;});
+          respawnPending = false;
+          selfDeathInProgress = false;
+          selfDeathCameraPose = null;
+          arrest(false);
+        }, BUSTED_SCREEN_DURATION);
+        return;
+      }
+      stopRiding(false);
+      arrest();
+    };
   });
 
   // ---------- investimenti ----------
   // decide la vittima: se un veicolo guidato da un altro mi travolge, vado in pezzi
   function runOver() {
-    if (!pvp || mode !== 'foot' || riding || state.health <= 0 || paused) return;
+    if (mode !== 'foot' || riding || state.health <= 0) return;
     remotes.forEach(r => {
       const v = r.ride, f = r.state.f;
       if (!v || !r.state.v || !f || state.health <= 0) return;
       const h = v.rotation.y;
-      if (Math.hypot(Math.sin(h) * f[0] + f[1], Math.cos(h) * f[0] + f[2]) < 6) return;  // troppo piano
+      if (Math.hypot(Math.sin(h) * f[0] + f[1], Math.cos(h) * f[0] + f[2]) < 1) return;  // veicolo praticamente fermo
       const dx = player.position.x - v.position.x, dz = player.position.z - v.position.z;
       const side = dx * Math.cos(h) - dz * Math.sin(h), ahead = dx * Math.sin(h) + dz * Math.cos(h);
       const kind = v.userData.net ? v.userData.net[0] : '';
-      const [width, length] = kind === 'buildClosedTruck' ? [1.8, 3.8]
-        : kind === 'buildMotorcycle' || kind === 'buildQuad' ? [1, 1.7] : [1.6, 2.8];
-      if (Math.abs(side) > width || Math.abs(ahead) > length) return;
+      const [width, length] = kind === 'buildClosedTruck' ? [1.4, 3.4]
+        : kind === 'buildMotorcycle' || kind === 'buildQuad' ? [0.6, 1.1] : [1.05, 2.3];
+      // di striscio o fuori dalla sagoma: si azzera
+      if (Math.abs(side) > width || Math.abs(ahead) > length + 1) { r.entry = 0; return; }
+      if (!r.entry) { r.entry = Math.sign(ahead) || 1; return; }
+      // si muore solo quando il veicolo è passato da un capo all'altro
+      if (Math.sign(ahead) === r.entry || Math.abs(ahead) < length * 0.6) return;
+      r.entry = 0;
       state.health = 0;
       updateHUD();
       showToast(`${String(r.state.name).slice(0, 16)} ti ha investito`);
@@ -825,15 +1068,81 @@
     });
   }
 
+  // ---------- monete: stesse per tutti, soldi personali ----------
+  const respawn = window.respawnCoin;
+  window.respawnCoin = coin => {
+    if (!guest()) return respawn(coin);
+    coin.userData.taken = [round(coin.position.x), round(coin.position.z)];
+    sendAll({k: 'coin', i: coins.indexOf(coin)});
+    coin.position.x = 1e5;  // nascosta finché non arriva il posto nuovo
+  };
+
+  function applyCoins(list) {
+    (list || []).forEach(([x, z], i) => {
+      const c = coins[i];
+      if (!c) return;
+      const old = c.userData.taken;
+      if (old && old[0] === x && old[1] === z) return;
+      c.userData.taken = null;
+      c.position.x = x;
+      c.position.z = z;
+    });
+  }
+
+  // ---------- pausa e scheda nascosta: il mondo non si ferma ----------
+  let lastTick = performance.now(), lastSent = 0;
+  function backgroundTick() {
+    const now = performance.now(), dt = Math.min(0.05, (now - lastTick) / 1000);
+    lastTick = now;
+    if (!running || !peers.size || !(paused || document.hidden)) return;
+    clock.getDelta();  // fa avanzare il tempo di gioco
+    if (isHost) {
+      updateDayNight(dt);
+      worldVehicles.forEach(v => updateVehicleDoors(v, dt));
+      updateTraffic(dt);
+      updatePedestrians(dt);
+      removeDestroyedVehicles();
+    }
+    updateDynamites(dt);
+    updateExplosionEffects(dt);
+    updateDeathAnimations(dt);
+    checkBusted();
+    if (document.hidden) {  // qui il browser rallenta i timer della pagina
+      sendPlayer();
+      if (now - lastSent > 60) { sendWorld(); lastSent = now; }
+    } else {
+      renderer.render(scene, camera);
+    }
+  }
+  try {  // il timer di un worker non viene rallentato quando la scheda è nascosta
+    const code = 'setInterval(() => postMessage(0), 33)';
+    new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'}))).onmessage = backgroundTick;
+  } catch (e) {
+    setInterval(backgroundTick, 33);
+  }
+
   // ---------- sincronizzazione ----------
   function sendAll(msg, except) {
     const text = JSON.stringify(msg);
     peers.forEach((c, id) => {
-      if (id !== except && c.open && (c.dataChannel?.bufferedAmount || 0) < 64000) c.send(text);
+      if (id === except || !c.open) return;
+      const stats = peerDiagnostics.get(id);
+      if ((c.dataChannel?.bufferedAmount || 0) >= 64000) {
+        if (stats) stats.dropped++;
+        return;
+      }
+      c.send(text);
+      if (stats) notePeerTraffic(stats, 'tx', text);
     });
   }
 
-  setInterval(() => {  // giocatori: 30 volte al secondo
+  function sendHorn() {
+    if (!room || !running || mode !== 'car' || !car || car.userData.isWrecked || !peers.size) return;
+    sendAll({k: 'horn', id: myId, p: [round(car.position.x), round(car.position.y), round(car.position.z)],
+      t: car.userData.vehicleType});
+  }
+
+  function sendPlayer() {  // 30 volte al secondo
     if (!running || !peers.size) return;
     if (!isHost) { reportPoliceCars(); reportChanges(); reportPeds(); }
     const driving = mode === 'car' && car;
@@ -843,7 +1152,8 @@
       c: driving ? modsOf(car) : null, x: driving && !!car.userData.nitroActive,
       f: driving ? [carSpeed, carDriftVelocity.x, carDriftVelocity.z].map(round) : null,
       a: driving ? poseOf(car) : null});
-  }, 1000 / 30);
+  }
+  setInterval(sendPlayer, 1000 / 30);
 
   function listVehicles() {
     const list = [];
@@ -858,7 +1168,7 @@
     return list;
   }
 
-  setInterval(() => {  // mondo: 15 volte al secondo, solo host
+  function sendWorld() {  // 15 volte al secondo, solo chi guida il mondo
     if (!isHost || !running || restore || !peers.size) return;
     if (mode === 'car' && car.userData.netDriver) leaveCar('Veicolo già occupato');
     const q = pedestrians.map(p => {
@@ -868,12 +1178,22 @@
         round(m.position.x), round(m.position.z), round(m.rotation.y), round(m.position.y), round(m.rotation.x)];
     });
     const list = listVehicles();
-    sendAll({q, online: peers.size + 1, pvp, b: blasts, k: 'w', n: ++worldSeq, t: Math.round(dayTime * 10000) / 10000, l: list});
-  }, 1000 / 15);
+    sendAll({q, online: peers.size + 1, b: blasts, m: coins.map(c => [round(c.position.x), round(c.position.z)]), k: 'w', n: ++worldSeq, t: Math.round(dayTime * 10000) / 10000, l: list});
+  }
+  setInterval(sendWorld, 1000 / 15);
 
   let lastWorld = 0;
   function receive(from, msg) {
     if (!running) return;
+    if (msg.k === 'horn') {
+      if (!Array.isArray(msg.p) || msg.p.length < 3 || !msg.p.slice(0, 3).every(Number.isFinite)) return;
+      if (isHost) {
+        msg.id = from;
+        sendAll(msg, from);
+      }
+      playVehicleHorn({x: msg.p[0], y: msg.p[1], z: msg.p[2]}, msg.t);
+      return;
+    }
     if (msg.k === 'w') {
       if (isHost || msg.n <= lastWorld) return;
       lastWorld = msg.n;
@@ -881,9 +1201,9 @@
       blasts.length = 0;
       blasts.push(...msg.b);
       if (Math.abs(msg.t - dayTime) > 0.002) dayTime = msg.t;
-      pvp = msg.pvp;
       online = msg.online;
       applyPeds(msg.q);
+      applyCoins(msg.m);
       catchUp(msg.b);
       return applyWorld(msg.l);
     }
@@ -891,13 +1211,14 @@
       if (isHost) { msg.id = from; sendAll(msg, from); }
       return applyPolice(msg);
     }
+    if (msg.k === 'coin') return void (isHost && coins[msg.i] && respawn(coins[msg.i]));
     if (msg.k === 'vadd') return void (isHost && addPoliceCar(msg));
     if (msg.k === 'shot' || msg.k === 'dyn' || msg.k === 'hurt' || msg.k === 'die') {
       if (isHost) sendAll(msg, from);
       if (msg.k === 'shot') tracer(msg);
       else if (msg.k === 'dyn') remoteDynamite(msg);
       else if (msg.k === 'die') showDeath(msg.id);
-      else if (pvp && msg.to === myId) hurt(msg.a, msg.by);
+      else if (msg.to === myId) hurt(msg.a, msg.by);
       return;
     }
     if (['pdead', 'pknock', 'padd'].includes(msg.k)) return void (isHost && hostPedEvent(msg));
@@ -946,6 +1267,7 @@
   function drop(id) {
     const conn = peers.get(id);
     if (!peers.delete(id)) return;
+    peerDiagnostics.delete(id);
     conn.close();
     showToast('Un giocatore si è disconnesso');
     if (isHost) return removeRemote(id);
@@ -957,13 +1279,13 @@
   // ---------- salvataggio: chi rientra ritrova mondo e progressi ----------
   let meRestored = false;
   function save() {
-    if (!room || !running || restore || !meRestored) return;
+    if (!room || !running || restore || !meRestored || !roomSessionReady) return;
     const old = load();
-    const world = isHost || mirrored ? {t: dayTime, pvp, b: blasts, l: listVehicles()} : old && old.world;
+    const world = isHost || mirrored ? {t: dayTime, b: blasts, l: listVehicles()} : old && old.world;
     const o = mode === 'car' ? car.position : player.position;
     const me = {money: state.money, health: state.health, armor: state.armor, wanted: state.wanted,
       ammo: {...ammo}, pos: [o.x, 0, o.z]};
-    try { localStorage.setItem('starcity-room-' + room, JSON.stringify({world, me})); } catch (e) {}
+    try { localStorage.setItem(roomStorageKey(), JSON.stringify({world, me, generation: roomGeneration})); } catch (e) {}
   }
 
   setInterval(() => {
@@ -989,7 +1311,6 @@
         worldVehicles.forEach(v => { v.userData.target = null; });
         nextVehicle = Math.max(0, ...w.l.map(e => e[0]));
         dayTime = w.t;
-        pvp = w.pvp;
         catchUp(w.b);
         blasts.push(...w.b);
       }
@@ -998,7 +1319,11 @@
     if (!isHost && lastHeard && performance.now() - lastHeard > 6000) drop('host');
   }, 500);
   setInterval(save, 3000);
-  window.addEventListener('pagehide', () => { save(); if (peer) peer.destroy(); });
+  window.addEventListener('pagehide', () => {
+    if (room && isHost && peers.size === 0) clearRoomSave();
+    else save();
+    if (peer) peer.destroy();
+  });
 
   function approach(o, x, z, angle, k) {
     const f = Math.hypot(x - o.position.x, z - o.position.z) > 15 ? 1 : k;
@@ -1072,10 +1397,32 @@
   // ---------- interfaccia ----------
   // struttura in index.html, stile in css/style.css
   const panel = document.getElementById('mp-panel');
+  const startOverlay = document.getElementById('start-overlay');
+  let startOverlayDisplayBeforeMp = null;
   const find = id => panel.querySelector('#' + id);
   const input = find('mp-in');
-  function say(text) { find('mp-status').textContent = text; }
+  const status = find('mp-status');
+  function say(text) {
+    status.textContent = text;
+    status.hidden = !text;
+  }
   const nameInput = find('mp-name');
+  function setMultiplayerPanel(open, restoreStartOverlay) {
+    if (open) {
+      say('');
+      startOverlayDisplayBeforeMp = startOverlay.style.display;
+      startOverlay.style.display = 'none';
+      document.body.classList.add('mp-menu-open');
+      panel.style.display = 'block';
+      return;
+    }
+    panel.style.display = 'none';
+    document.body.classList.remove('mp-menu-open');
+    if (startOverlayDisplayBeforeMp !== null) {
+      startOverlay.style.display = restoreStartOverlay ? startOverlayDisplayBeforeMp : 'none';
+      startOverlayDisplayBeforeMp = null;
+    }
+  }
   try { input.value = localStorage.getItem('starcity-last') || ''; } catch (e) {}
   try { nameInput.value = localStorage.getItem('starcity-name') || ''; } catch (e) {}
   function checkName() {
@@ -1085,8 +1432,16 @@
     try { localStorage.setItem('starcity-name', name); } catch (e) {}
     return true;
   }
-  find('mp-host').onclick = host;
-  find('mp-ok').onclick = join;
+  async function connectAndStart(action) {
+    await action();
+    if (!room || busy) return;
+    const start = document.getElementById('start-btn');
+    if (start.disabled) return say('Il gioco sta ancora caricando, riprova tra un attimo.');
+    setMultiplayerPanel(false, true);
+    start.click();
+  }
+  find('mp-host').onclick = () => connectAndStart(host);
+  find('mp-ok').onclick = () => connectAndStart(join);
   find('mp-copy').onclick = () => {
     const url = new URL(location.href);
     url.searchParams.set('stanza', input.value.toUpperCase());
@@ -1096,41 +1451,29 @@
 
   // in partita: solo codice e giocatori online, senza pulsanti né pannello
   function place() {
-    if (running && !wasRunning) panel.style.display = 'none';
+    if (running && !wasRunning) setMultiplayerPanel(false, false);
     wasRunning = running;
-    find('mp-new').hidden = find('mp-ok').hidden = !!room;
-    find('mp-copy').hidden = !room;
-    find('mp-play').hidden = running;
-    input.readOnly = nameInput.readOnly = !!room;
+    const hasRoom = !!room && !busy;
+    panel.classList.toggle('has-room', hasRoom);
+    find('mp-join-title').textContent = hasRoom ? 'CODICE DELLA PARTITA' : 'UNISCITI ALLA PARTITA';
+    find('mp-new').hidden = find('mp-ok').hidden = hasRoom;
+    find('mp-copy').hidden = !hasRoom;
+    input.readOnly = nameInput.readOnly = hasRoom;
     hud.style.display = running && room ? 'block' : 'none';
     const map = document.getElementById('minimap-wrap').getBoundingClientRect();
     if (!map.width) return;
     const count = isHost ? peers.size + 1 : peers.size ? online : 1;
-    hud.textContent = `CODICE ${room}\nONLINE: ${count}`;
+    hud.textContent = `CODICE ${room}\n${busy && !peers.size ? 'RICONNESSIONE...' : 'ONLINE: ' + count}`;
     Object.assign(hud.style, {left: map.left + 'px', bottom: innerHeight - map.top + 10 + 'px', width: map.width + 'px'});
   }
   const toggle = () => {
     if (running && room) return;
-    panel.style.display = panel.style.display === 'block' ? 'none' : 'block';
+    setMultiplayerPanel(panel.style.display !== 'block', true);
     place();
     if (document.pointerLockElement) document.exitPointerLock();
   };
   document.getElementById('mp-open').onclick = toggle;
-  find('mp-close').onclick = () => { panel.style.display = 'none'; };
-  // un solo tocco: se serve entra o crea la partita, poi avvia il gioco
-  let typed = false;
-  input.addEventListener('input', () => { typed = true; });
-  find('mp-play').onclick = async () => {
-    const start = document.getElementById('start-btn');
-    if (start.disabled) return say('Il gioco sta ancora caricando, riprova tra un attimo.');
-    if (!room) {
-      const wantsJoin = input.value.trim() && (typed || new URLSearchParams(location.search).has('stanza'));
-      await (wantsJoin ? join() : host());
-    }
-    if (!room) return;  // nome mancante o collegamento fallito: il motivo è nel pannello
-    panel.style.display = 'none';
-    start.click();
-  };
+  find('mp-close').onclick = () => setMultiplayerPanel(false, true);
   // riquadro in partita, di sola lettura
   const hud = document.getElementById('mp-hud');
   setInterval(place, 500);
@@ -1149,13 +1492,16 @@
   if (invited) { input.value = invited; toggle(); say('Scrivi il tuo nome e premi ENTRA.'); }
 
   window.StarCityMultiplayer = {
-    isActive: () => !!room && running,
-    getPlayers: () => Array.from(remotes.values())
-      .filter(r => r?.state && r.state.h > 0 && (!r.hiddenUntil || r.hiddenUntil < performance.now()))
-      .map(r => {
-        const base = r.ride || r.avatar;
-        return base?.position ? {x: base.position.x, z: base.position.z} : null;
-      })
-      .filter(Boolean)
+    isActive: () => !!room,
+    honk: sendHorn,
+    getPlayers: () => {
+      const now = performance.now();
+      return [...remotes.values()]
+        .filter(remote => remote.state && now - remote.seen <= 8000 && !(now < (remote.hiddenUntil || 0)))
+        .map(remote => {
+          const target = remote.ride || remote.avatar;
+          return {x: target.position.x, z: target.position.z};
+        });
+    }
   };
 })();

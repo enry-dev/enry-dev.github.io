@@ -1,4 +1,4 @@
-﻿:root {
+:root {
       --neon-pink: #ff2f92;
       --neon-cyan: #2fe6ff;
       --neon-yellow: #ffce33;
@@ -62,11 +62,17 @@
       position: fixed;
       top: 16px;
       left: 16px;
-      padding: 10px 14px;
       display: flex;
       flex-direction: column;
       gap: 6px;
+      width: 190px;
       min-width: 190px;
+    }
+
+    #top-left > .hud-panel {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 10px 14px;
     }
 
     .bar-row {
@@ -146,6 +152,7 @@
     }
 
     #mode-badge {
+      display: none;
       position: fixed;
       top: 16px;
       left: 50%;
@@ -182,6 +189,7 @@
     }
 
     #mission-text {
+      display: none;
       position: fixed;
       top: 60px;
       left: 50%;
@@ -297,7 +305,7 @@
     #minimap {
       width: 100%;
       height: 100%;
-      background: #0b3d1a;
+      background: transparent;
     }
 
     #speed-wrap {
@@ -330,11 +338,10 @@
     }
 
     #weapon-wrap {
-      position: fixed;
-      bottom: 60px;
-      right: 16px;
-      padding: 6px 16px;
-      text-align: center;
+      position: static;
+      margin: 0;
+      padding: 8px 14px;
+      text-align: left;
       font-size: 13px;
       font-weight: 700;
       color: var(--neon-cyan);
@@ -365,6 +372,9 @@
       right: 16px;
       bottom: 176px;
       min-width: 178px;
+      max-width: min(520px, calc(100vw - 32px));
+      max-height: 45vh;
+      overflow: auto;
       padding: 9px 11px;
       border: 1px solid rgba(255, 255, 255, 0.2);
       background: rgba(0, 0, 0, 0.62);
@@ -383,7 +393,8 @@
     }
 
     #debug-readout {
-      white-space: pre;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
 
     #speed-val {
@@ -443,12 +454,152 @@
       position: fixed;
       left: 50%;
       bottom: 16px;
-      display: flex;
+      display: none;
       gap: 6px;
       transform: translateX(-50%);
       padding: 6px;
       pointer-events: none;
       z-index: 18;
+    }
+
+    #weapon-wheel {
+      --weapon-wheel-size: min(420px, 82vw, 82vh);
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: var(--weapon-wheel-size);
+      height: var(--weapon-wheel-size);
+      transform: translate(-50%, -50%) scale(0.94);
+      border: 1px solid rgba(255, 255, 255, 0.62);
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.76);
+      box-shadow: 0 0 0 5px rgba(0, 0, 0, 0.5), 0 0 34px rgba(0, 0, 0, 0.78);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      z-index: 45;
+      transition: opacity 120ms ease, transform 120ms ease, visibility 120ms;
+    }
+
+    #weapon-wheel.is-visible {
+      transform: translate(-50%, -50%) scale(1);
+      opacity: 1;
+      visibility: visible;
+    }
+
+    #weapon-wheel-items {
+      position: absolute;
+      inset: 0;
+    }
+
+    .weapon-wheel-slot {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 108px;
+      height: 88px;
+      margin: -44px 0 0 -54px;
+      transform: rotate(var(--weapon-angle)) translateY(-142px);
+    }
+
+    .weapon-wheel-item {
+      box-sizing: border-box;
+      display: flex;
+      width: 100%;
+      height: 100%;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: rgba(0, 0, 0, 0.76);
+      color: rgba(255, 255, 255, 0.78);
+      text-align: center;
+      transform: rotate(var(--weapon-counter-angle));
+      transition: background 100ms ease, border-color 100ms ease, color 100ms ease, box-shadow 100ms ease;
+    }
+
+    .weapon-wheel-item.is-active {
+      border: 2px solid #2fe6ff;
+      background: rgba(15, 75, 91, 0.96);
+      color: #fff;
+      box-shadow: 0 0 18px rgba(47, 230, 255, 0.6), inset 0 0 14px rgba(47, 230, 255, 0.18);
+    }
+
+    .weapon-wheel-icon {
+      display: block;
+      width: 52px;
+      height: 40px;
+      object-fit: contain;
+      image-rendering: pixelated;
+    }
+
+    .weapon-wheel-fist {
+      display: grid;
+      width: 52px;
+      height: 40px;
+      place-items: center;
+      font-size: 25px;
+    }
+
+    .weapon-wheel-medkit {
+      display: grid;
+      width: 52px;
+      height: 40px;
+      place-items: center;
+      color: #ff5361;
+      font-size: 32px;
+      text-shadow: 0 0 10px rgba(255, 83, 97, 0.5);
+    }
+
+    .weapon-wheel-name {
+      max-width: 100%;
+      font: 700 9px/1.15 Consolas, 'Courier New', monospace;
+      letter-spacing: 0.35px;
+      text-transform: uppercase;
+    }
+
+    .weapon-wheel-ammo {
+      color: #9cecff;
+      font: 10px/1 Consolas, 'Courier New', monospace;
+    }
+
+    #weapon-wheel-center {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      display: flex;
+      width: 126px;
+      height: 126px;
+      box-sizing: border-box;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.76);
+      color: #fff;
+      text-align: center;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 20px rgba(0, 0, 0, 0.8);
+    }
+
+    .weapon-wheel-center-label {
+      color: #9cecff;
+      font: 700 8px/1.2 Consolas, 'Courier New', monospace;
+      letter-spacing: 1px;
+    }
+
+    #weapon-wheel-current {
+      font: 700 12px/1.15 Consolas, 'Courier New', monospace;
+      text-transform: uppercase;
+    }
+
+    #weapon-wheel-ammo {
+      font: 11px/1 Consolas, 'Courier New', monospace;
     }
 
     .inventory-slot {
@@ -1042,20 +1193,23 @@
       box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.6);
     }
 
-    #top-left,
     #top-right {
       padding: 9px 12px;
     }
 
     #top-left {
+      width: 194px;
       min-width: 194px;
+      padding: 0;
+    }
+
+    #top-left > .hud-panel {
+      padding: 9px 12px;
     }
 
     #car-status {
       display: none;
-      margin-top: 8px;
-      padding-top: 8px;
-      border-top: 1px solid #555;
+      margin-top: 0;
     }
 
     .car-status-label,
@@ -1165,7 +1319,7 @@
     }
 
     #minimap {
-      background: #080808;
+      background: transparent;
       filter: grayscale(1) contrast(1.15);
     }
 
@@ -1188,7 +1342,7 @@
 
     #weapon-wrap {
       position: static;
-      margin-top: 8px;
+      margin-top: 0;
       padding: 6px 10px;
       font-size: 11px;
       letter-spacing: 1px;
@@ -1473,7 +1627,12 @@
       #top-left {
         top: 10px;
         left: 10px;
+        width: 142px;
         min-width: 142px;
+        padding: 0;
+      }
+
+      #top-left > .hud-panel {
         padding: 7px 9px;
       }
 
@@ -1512,9 +1671,11 @@
       }
 
       #weapon-wrap {
+        position: static;
         bottom: auto;
-        top: 78px;
-        right: 10px;
+        top: auto;
+        right: auto;
+        margin: 0;
         padding: 5px 8px;
         font-size: 10px;
       }
@@ -1696,16 +1857,107 @@
       margin: 0;
     }
 
+    #game-error-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 2147483647;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      padding: 24px 14px;
+      background: rgba(0, 0, 0, 0.88);
+      color: #fff;
+      font-family: Consolas, 'Courier New', monospace;
+      text-align: center;
+      cursor: default;
+    }
+
+    .game-error-panel {
+      max-height: calc(100vh - 24px);
+    }
+
+    .game-error-kicker {
+      color: #999;
+      font-size: 10px;
+      letter-spacing: 2px;
+      line-height: 1.4;
+    }
+
+    .game-error-panel h1 {
+      margin: 18px 0 8px;
+      font-size: clamp(28px, 8vw, 58px);
+      letter-spacing: 5px;
+      line-height: 1.05;
+    }
+
+    .game-error-panel p {
+      margin: 0 0 20px;
+      color: #aaa;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .game-error-details {
+      margin: 0 0 18px;
+      padding: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.02);
+      text-align: left;
+    }
+
+    .game-error-details-label {
+      margin-bottom: 8px;
+      color: #d7d7d7;
+      font-size: 9px;
+      letter-spacing: 2px;
+      line-height: 1.4;
+    }
+
+    #game-error-details {
+      max-height: 20vh;
+      overflow: auto;
+      margin: 0;
+      color: #aaa;
+      font: 10px/1.5 Consolas, 'Courier New', monospace;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .game-error-actions button {
+      min-height: 42px;
+      width: 100%;
+      border: 1px solid #fff;
+      border-radius: 0;
+      background: #fff;
+      color: #000;
+      cursor: pointer;
+      font: 700 12px Consolas, 'Courier New', monospace;
+      letter-spacing: 1.5px;
+      padding: 10px 12px;
+      box-sizing: border-box;
+    }
+
+    .game-error-actions button:hover,
+    .game-error-actions button:focus-visible {
+      background: #bbb;
+      color: #000;
+      outline: none;
+    }
+
     /* qualità bassa: niente sfocatura dietro i pannelli, costosa sopra il 3D */
     body.quality-low .hud-panel {
       backdrop-filter: none;
     }
 
 /* ---------- Multiplayer ---------- */
+body.mp-menu-open #game-container,
+body.mp-menu-open #hud{pointer-events:none}
 #mp-panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10000;display:none;box-sizing:border-box;
-  width:min(340px,90vw);max-height:92vh;overflow:auto;padding:22px;background:#000;color:#fff;text-align:center;
-  border:1px solid rgba(255,255,255,.25);box-shadow:0 0 0 100vmax rgba(0,0,0,.85);
+  width:min(520px,90vw);max-height:92vh;overflow:auto;padding:22px;background:#000;color:#fff;text-align:center;
+  border:1px solid rgba(255,255,255,.25);box-shadow:0 0 0 100vmax #000;
   font:12px Consolas,'Courier New',monospace;letter-spacing:1px}
+#mp-logo{display:block;width:min(400px,85%);max-height:150px;object-fit:contain;margin:0 auto 14px}
 #mp-panel b{font-size:16px;letter-spacing:4px}
 #mp-panel p{color:#aaa;line-height:1.5;margin:10px 0 14px}
 #mp-panel button,#mp-panel input:not([type=checkbox]){box-sizing:border-box;border:1px solid rgba(255,255,255,.5);
@@ -1716,11 +1968,27 @@
 #mp-panel input[type=text]{font-size:15px}
 #mp-panel input[type=checkbox]{accent-color:#fff}
 #mp-panel label{display:block;margin-top:10px;color:#aaa}
-#mp-panel .mp-row{display:flex;gap:8px;margin-top:14px}
+#mp-panel .mp-options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+#mp-panel .mp-option{box-sizing:border-box;min-width:0;padding:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.025)}
+#mp-panel .mp-option h3{min-height:32px;margin:0 0 8px;font-size:11px;line-height:16px;letter-spacing:1.5px}
+#mp-panel .mp-row{display:flex;gap:6px}
 #mp-panel .mp-row input{flex:1;min-width:0;text-align:center;font-size:18px;letter-spacing:6px;text-transform:uppercase}
+#mp-panel .mp-row button{flex:0 0 68px;padding-inline:6px}
+#mp-panel .mp-create .mp-wide{margin-top:0;height:46px}
+#mp-panel.has-room{width:min(360px,90vw)}
+#mp-panel.has-room #mp-name{display:none}
+#mp-panel.has-room .mp-options{grid-template-columns:1fr}
+#mp-panel.has-room .mp-join{padding:10px 0 4px;border:0;background:none}
+#mp-panel.has-room .mp-option h3{min-height:0;margin-bottom:12px}
+#mp-panel.has-room .mp-row{justify-content:center}
+#mp-panel.has-room .mp-row input{flex:0 1 220px;font-size:24px;letter-spacing:8px}
 #mp-panel button.mp-main{background:#fff;color:#000;border-color:#fff}
 #mp-panel button.mp-main:hover{background:#d8d8d8}
 #mp-panel [hidden]{display:none!important}
+@media (max-width:520px){
+  #mp-panel .mp-options{grid-template-columns:1fr}
+  #mp-panel .mp-option h3{min-height:auto}
+}
 #mp-open{display:flex;align-items:center;justify-content:center;gap:12px;margin:10px auto 0;padding:15px 22px;
   background:#fff;border:1px solid #fff;border-radius:2px;color:#000;cursor:pointer;
   font-size:14px;font-weight:800;letter-spacing:1.5px;

@@ -161,6 +161,36 @@
   background: linear-gradient(135deg, transparent 45%, #ff3b3b 45% 55%, transparent 55%);
 }
 
+.ws-finish-dot {
+  background-color: #777b82;
+}
+
+.ws-finish-standard {
+  background: linear-gradient(135deg, #55595f 0%, #b8bdc2 48%, #55595f 100%);
+}
+
+.ws-finish-opaco {
+  background: #666a70;
+}
+
+.ws-finish-satinato {
+  background: linear-gradient(135deg, #55595f 0%, #aeb3b9 48%, #6d7177 100%);
+}
+
+.ws-finish-lucido {
+  background: linear-gradient(145deg, #34383d 0%, #f0f3f5 35%, #797e84 52%, #dfe3e6 68%, #45494e 100%);
+}
+
+.ws-finish-metallizzato {
+  background:
+    radial-gradient(circle, #f1f3f5 1px, transparent 1.5px) 0 0 / 6px 6px,
+    linear-gradient(135deg, #55595f, #b8bdc2 50%, #55595f);
+}
+
+.ws-finish-cromato {
+  background: linear-gradient(90deg, #34383d 0%, #f7f9fa 18%, #777d83 34%, #fff 50%, #72777d 68%, #f7f9fa 84%, #34383d 100%);
+}
+
 .ws-name {
   font-size: 11px;
   text-align: center;

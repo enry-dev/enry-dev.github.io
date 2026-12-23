@@ -2,16 +2,6 @@
 // PeerJS serve solo a far incontrare i browser: poi i dati viaggiano diretti.
 // Caricare DOPO vehicles.js e PRIMA di main.js.
 (() => {
-  const requiredUi = ['mp-panel', 'start-overlay', 'mp-open', 'mp-hud', 'start-btn', 'minimap-wrap'];
-  const panel = document.getElementById('mp-panel');
-  const panelUi = ['mp-in', 'mp-status', 'mp-name', 'mp-host', 'mp-ok', 'mp-copy', 'mp-join-title', 'mp-new', 'mp-close'];
-  const missingUi = requiredUi.filter(id => !document.getElementById(id));
-  missingUi.push(...panelUi.filter(id => !panel || !panel.querySelector('#' + id)));
-  if (missingUi.length) {
-    console.error('Multiplayer disabled; missing UI elements:', missingUi.map(id => '#' + id).join(', '));
-    return;
-  }
-
   // ricorda tipo e colore di ogni veicolo, per poterlo ricreare sugli altri computer
   ['buildVehicle', 'buildSupercar', 'buildClosedTruck', 'buildQuad', 'buildMotorcycle'].forEach(name => {
     const original = window[name];
@@ -30,22 +20,6 @@
   const peerDiagnostics = new Map();
   const PREFIX = 'starcity-v15-';
   const OPTIONS = {reliable: false, serialization: 'raw'};  // non ordinato: meno attese
-  // ---------- TURN: ponte per le reti che bloccano il collegamento diretto (es. hotspot) ----------
-  // Incolla qui l'indirizzo del tuo Worker (es. https://turn.tuonome.workers.dev)
-  const TURN_URL = 'https://dark-leaf-6a34.pasqualenrico-miccoli.workers.dev/';
-  // se il Worker non risponde restano i server predefiniti di PeerJS
-  async function peerOptions() {
-    if (!TURN_URL) return {};
-    try {
-      const res = await fetch(TURN_URL, {signal: AbortSignal.timeout(5000)});
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const {iceServers} = await res.json();
-      return {config: {iceServers}};
-    } catch (error) {
-      console.warn('TURN non disponibile', error);
-      return {};
-    }
-  }
   const round = n => Math.round(n * 100) / 100;
   const guest = () => !isHost && peers.size > 0;
 
@@ -370,10 +344,8 @@
   }
   window.getStarCityMultiplayerDebugInfo = getMultiplayerDebugInfo;
 
-  const makePeer = async id => {
-    const options = await peerOptions();
-    return new Promise((resolve, reject) => {
-    const p = id ? new Peer(id, options) : new Peer(options);
+  const makePeer = id => new Promise((resolve, reject) => {
+    const p = id ? new Peer(id) : new Peer();
     let opened = false;
     p.on('open', () => { if (!opened) { opened = true; resolve(p); } });
     p.on('error', e => {
@@ -389,8 +361,7 @@
       takeOver();
     });
     p.on('disconnected', () => setTimeout(() => { if (opened && !p.destroyed) p.reconnect(); }, 1000));
-    });
-  };
+  });
 
   // prende in carico il mondo (riesce solo se nessun altro lo sta già tenendo)
   async function claim(restoreSnapshot = true) {
@@ -425,7 +396,7 @@
     return new Promise(resolve => {
       const fail = () => { clearTimeout(timer); p.destroy(); resolve(false); };
       const conn = p.connect(PREFIX + room, OPTIONS);
-      const timer = setTimeout(fail, 20000);  // col TURN può servire più tempo
+      const timer = setTimeout(fail, 10000);
       p.on('error', fail);
       wire(conn, false);
       conn.on('open', () => {
@@ -1406,6 +1377,7 @@
 
   // ---------- interfaccia ----------
   // struttura in index.html, stile in css/style.css
+  const panel = document.getElementById('mp-panel');
   const startOverlay = document.getElementById('start-overlay');
   let startOverlayDisplayBeforeMp = null;
   const find = id => panel.querySelector('#' + id);

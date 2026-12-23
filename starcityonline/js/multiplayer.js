@@ -2,6 +2,16 @@
 // PeerJS serve solo a far incontrare i browser: poi i dati viaggiano diretti.
 // Caricare DOPO vehicles.js e PRIMA di main.js.
 (() => {
+  const requiredUi = ['mp-panel', 'start-overlay', 'mp-open', 'mp-hud', 'start-btn', 'minimap-wrap'];
+  const panel = document.getElementById('mp-panel');
+  const panelUi = ['mp-in', 'mp-status', 'mp-name', 'mp-host', 'mp-ok', 'mp-copy', 'mp-join-title', 'mp-new', 'mp-close'];
+  const missingUi = requiredUi.filter(id => !document.getElementById(id));
+  missingUi.push(...panelUi.filter(id => !panel || !panel.querySelector('#' + id)));
+  if (missingUi.length) {
+    console.error('Multiplayer disabled; missing UI elements:', missingUi.map(id => '#' + id).join(', '));
+    return;
+  }
+
   // ricorda tipo e colore di ogni veicolo, per poterlo ricreare sugli altri computer
   ['buildVehicle', 'buildSupercar', 'buildClosedTruck', 'buildQuad', 'buildMotorcycle'].forEach(name => {
     const original = window[name];
@@ -1396,7 +1406,6 @@
 
   // ---------- interfaccia ----------
   // struttura in index.html, stile in css/style.css
-  const panel = document.getElementById('mp-panel');
   const startOverlay = document.getElementById('start-overlay');
   let startOverlayDisplayBeforeMp = null;
   const find = id => panel.querySelector('#' + id);

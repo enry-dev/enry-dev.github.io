@@ -615,7 +615,7 @@ try{herbU=localStorage.getItem('duello-herb-un')=='1';herbV=herbU?+localStorage.
 try{unlocked=localStorage.getItem('duello-art-evo3')=='1';version=unlocked?+(localStorage.getItem('duello-art-ver')??1):0}catch(e){}
 const wantEvo=()=>unlocked&&version==1;
 function saveVer(){try{localStorage.setItem('duello-art-evo3',unlocked?'1':'0');localStorage.setItem('duello-art-ver',version)}catch(e){}}
-function verMenu(){const e=$('ver'),o=e.options[1];if(choice==3){o.disabled=!starU;o.textContent=starU?'Evoluta':'Evoluta (ferma il tempo e fai KO sull’Orologiaio)';e.value=starV;return}if(choice==2){o.disabled=!herbU;o.textContent=herbU?'Evoluta':'Evoluta (fai un KO col veleno maturo mentre ti avvelena)';e.value=herbV;return}o.disabled=!unlocked;o.textContent=unlocked?'Evoluta':'Evoluta (uccidi un nemico con H)';e.value=version}
+function verMenu(){const e=$('ver'),o=e.options[1];if(choice==3){o.disabled=!starU;o.textContent=starU?'Evoluta':'Evoluta (ferma il tempo e fai KO sull’Orologiaio o respingi il suo schiacciasassi)';e.value=starV;return}if(choice==2){o.disabled=!herbU;o.textContent=herbU?'Evoluta':'Evoluta (fai un KO col veleno maturo mentre ti avvelena)';e.value=herbV;return}o.disabled=!unlocked;o.textContent=unlocked?'Evoluta':'Evoluta (uccidi un nemico con H)';e.value=version}
 function unlock(){unlocked=true;saveVer();verMenu()}
 // il giocatore i ha soddisfatto la condizione: 1 = Artificiere, 2 = Erborista
 const cheats=()=>mode=='bot'&&MAP=='dojo',cheat=id=>cheats()&&$(id).checked;
@@ -899,7 +899,7 @@ return{versions,shield,face,hands,t,T,g,body,legs,arms,sp,fx,wings,fists,bolt,ar
 
 let P,keys={},choice=0,run=false,solo=true,time=120,aiT=0,ai={};
 let score=0,training=true;
-function place(f){const a=Math.random()*6.28;f.x=Math.cos(a)*(8+Math.random()*9);f.z=Math.sin(a)*(8+Math.random()*9);f.y=8;f.vy=0;f.hp=100;f.en=70;f.stun=f.stop=f.held=f.zap=f.poison=f.kx=f.kz=f.mt=0;f.zip=null;f.lmx=null;f.die=f.ca=f.bomb=f.tank=f.art=null;f.weak=0;f.sick=0;f.hw=f.lockH=f.ce=false;f.ht=0;f.foe=null;f.kickN=0;f.tsw=null;f.ripe=null;f.won=0;f.evo=false;f.rage=f.fury=f.brew=0;if(!f.rogue){f.sr=f.bk=0;f.away=false;f.sit=null}f.tox=1;f.fly=null;
+function place(f){const a=Math.random()*6.28;f.x=Math.cos(a)*(8+Math.random()*9);f.z=Math.sin(a)*(8+Math.random()*9);f.y=8;f.vy=0;f.hp=100;f.en=70;f.stun=f.stop=f.held=f.zap=f.poison=f.kx=f.kz=f.mt=0;f.zip=null;f.lmx=null;f.die=f.ca=f.bomb=f.tank=f.art=null;f.weak=0;f.sick=0;f.hw=f.lockH=f.ce=false;f.ht=0;f.tsc=0;f.dmgT=0;f.lhp=100;f.foe=null;f.kickN=0;f.tsw=null;f.ripe=null;f.won=0;f.evo=false;f.rage=f.fury=f.brew=0;if(!f.rogue){f.sr=f.bk=0;f.away=false;f.sit=null}f.tox=1;f.fly=null;
 if(MAP=='roof'){const X=17.5*((Math.random()*3|0)-1),Z=17.5*((Math.random()*3|0)-1);f.x=X+Math.random()*5-1;f.z=Z+Math.random()*5-1}
 if(MAP=='crane'){f.x=Math.random()*18-9;f.z=Math.random()*18-9}
 if(MAP=='site'){f.x=(Math.random()<.5?-1:1)*(5+Math.random()*5);f.z=Math.random()*8-4}
@@ -928,7 +928,7 @@ const TS_MOVES={0:[['I a tempo fermo','Coltelli sospesi','si bloccano nel tempo 
 const STAR_STYLE='<b>Stile</b>. Cavaliere del tempo.<br><b>Passiva</b>: niente rabbia. Ferma il tempo quando vuole (2,5 secondi): solo in quel momento fa danni x2,5 e la raffica di comete dura di più ed è più veloce.';
 function pick(i){choice=i;$('verbox').style.display=i==4||i==2||i==3?'':'none';verMenu();TYPES.forEach((T,n)=>$('c'+n).setAttribute('aria-pressed',i==n));$('desc').innerHTML='<b>Stile</b>. '+TYPES[i].style+'<br><b>Passiva</b>: '+TYPES[i].desc.split('Passiva: ')[1];$('moves').innerHTML=(SPECIAL[i]||BOMB_MOVES).concat(TS_MOVES[i]||[],COMMON).map(([k,n,d])=>'<li><kbd>'+k+'</kbd><span><b>'+n+'</b>: '+d+'</span></li>').join('');if(i==3&&starV){$('desc').innerHTML=STAR_STYLE;$('moves').innerHTML=[['H (tocco)','Blocco del tempo','in qualsiasi momento, 2,5 secondi (50%)'],['H (tieni premuto)','Tempesta d’argento','da vicino (100%)']].concat(SPECIAL[3].filter(m=>m[0]!='H'),COMMON).map(([k,n,d])=>'<li><kbd>'+k+'</kbd><span><b>'+n+'</b>: '+d+'</span></li>').join('')}if(i==2&&herbV){$('desc').innerHTML=HERB_STYLE;$('moves').innerHTML=HERB_MOVES.concat(COMMON).map(([k,n,d])=>'<li><kbd>'+k+'</kbd><span><b>'+n+'</b>: '+d+'</span></li>').join('')}}
 const COMMON=[['Clic sinistro','Pugno','colpo rapido'],['Clic destro','Parata','riduce i danni frontali'],['B','Raffica di comete','6 colpi in serie (gratis)'],['N','Morsa di ferro','presa e scarica di colpi (30%)'],['J / M','Montante','lancia l’avversario in aria'],['U / C','Calcio rotante','colpisce tutto intorno']];
-const BOMB_MOVES=[['K','Tocco esplosivo','segna nemico, cassa, muro, auto o passante vicino (15%)'],['I / R','Detonazione','fa esplodere ciò che hai toccato'],['H','Carro cercacalore','carro armato lentissimo che insegue il calore; esplode a contatto o dopo 15 secondi e uccide in un colpo (barra piena)'],['H evoluta','Tocco del ritorno','dopo il Cuore di miccia (compare a poca vita) o dopo lo sblocco sostituisce il carro: tocca una persona, poi I: lei muore, tutti gli altri tornano dov’erano al momento del tocco (barra piena)']];
+const BOMB_MOVES=[['K','Tocco esplosivo','segna nemico, cassa, muro, auto o passante vicino (15%)'],['I / R','Detonazione','fa esplodere ciò che hai toccato'],['H','Carro cercacalore','carro armato lentissimo che insegue il calore; esplode a contatto o dopo 15 secondi e uccide in un colpo (barra piena, lontano dal nemico e senza subire danni)'],['H evoluta','Tocco del ritorno','dopo il Cuore di miccia (compare a poca vita) o dopo lo sblocco sostituisce il carro: tocca una persona, poi I: lei muore, tutti gli altri tornano dov’erano al momento del tocco (barra piena)']];
 const SPECIAL=[[['H','Rintocco immobile','ferma il tempo per 5 secondi (serve 100%, non si consuma)'],['K','Lancetta del tempo','colpo a distanza che blocca un istante (20%)'],['I / R','Passo del pendolo','teletrasporto alle spalle (30%)']],
 [['H','Scossa spiritica','toglie metà vita da vicino (100%)'],['K','Fili vincolanti','blocca il nemico o ti arrampichi (20%)'],['I / R','Frusta di fili','tira il nemico verso di te (25%)']],
 [['H','Marea tossica','veleno tutto intorno (100%)'],['K','Nube di spore','avvelena chi hai davanti (30%)'],['I / R','Radici avvolgenti','blocca il nemico, senza danni (35%)']],
@@ -1100,9 +1100,9 @@ function bomber(f,o,c,dt){const was=f.bw||{},tap=k=>c[k]&&!was[k];
   const rw=f.evo&&tap('final');
   if(tap('s')||rw){const need=rw?100:15;if(f.en<need)say('Serve '+need+'% di barra',700);else if(touchBomb(f,rw)){f.en-=need;say(rw?'Tocco del ritorno: premi I':'Toccato: premi I',900)}else say('Niente da toccare',600)}
   else if(tap('sig')&&f.bomb)detonate(f);
-  if(!f.evo&&tap('final')){if(f.en<100)say('Serve 100% di barra',700);else if(!f.tank){f.en=0;launch(f)}}
+  if(!f.evo&&tap('final')){if(f.en<100)say('Serve 100% di barra',700);else if(f.dmgT>0)say('Non puoi: stai subendo danni',700);else if(!farTank(f))say('Allontanati dall’avversario',700);else if(!f.tank){f.en=0;launch(f)}}
   f.bw={s:c.s,sig:c.sig,final:c.final}}
- else if((f.bot=(f.bot||2)-dt)<=0){f.bot=1.2;if(f.bomb){if(f.bomb.k=='f')detonate(f);else f.bomb=null}else if(f.en>=100&&!training&&!f.evo&&!f.tank){f.en=0;launch(f)}else if(f.en>=100&&!training&&f.evo&&touchBomb(f,true))f.en=0;else if(f.en>=15&&dist(f,o)<2.3&&touchBomb(f))f.en-=15}}
+ else if((f.bot=(f.bot||2)-dt)<=0){f.bot=1.2;if(f.bomb){if(f.bomb.k=='f')detonate(f);else f.bomb=null}else if(f.en>=100&&!training&&!f.evo&&!f.tank&&!(f.dmgT>0)&&farTank(f)){f.en=0;launch(f)}else if(f.en>=100&&!training&&f.evo&&touchBomb(f,true))f.en=0;else if(f.en>=15&&dist(f,o)<2.3&&touchBomb(f))f.en-=15}}
 // artefatto "Cuore di miccia": raccolto, evolve l'Artificiere e il Tocco del ritorno prende il posto del carro
 function artifacts(dt){P.forEach((f,i)=>{if(f.t!=4||f.evo||f.off||f.hp<=0||f.hp>LOW||(i==0&&unlocked)||(i==1&&mode!='bot'&&remote&&remote.un)){f.art=null;return}
  let a=f.art;
@@ -1117,6 +1117,8 @@ function versions4(){const mine=mode=='guest'?1:0;
 function makeArtifact(){const g=group(S),o={metalness:.8,roughness:.2,emissive:0x8a5200};
  mesh(new THREE.OctahedronGeometry(.34),0xffc53a,g,0,0,0,o);mesh(new THREE.TorusGeometry(.52,.04,6,24),0xffe08a,g,0,0,0,o).rotation.x=1.571;
  mesh(cyl(.09,.3,3),0xffd23f,g,0,1.8,0,{transparent:true,opacity:.25,emissive:0xffb000});return g}
+// il carro parte solo lontano dai nemici (almeno 7 passi) e se da 1 secondo non perdi salute
+const farTank=f=>P.every(q=>q===f||q.off||q.hp<=0||dist(f,q)>=7);
 function launch(f){f.tank={x:f.x+Math.cos(f.a),y:f.y,z:f.z-Math.sin(f.a),a:f.a,vy:0,t:15,cd:0};say('Carro cercacalore!',1000)}
 function tanks(dt){P.forEach(f=>{const k=f.tank;if(!k)return;const list=P.filter(v=>v!==f&&v.hp>0&&!v.off);
  const v=list.sort((a,b)=>dist(k,a)-dist(k,b))[0];
@@ -1162,13 +1164,13 @@ function duelStep(r,own,dt){
   r.ui='PREMI B!  Stella '+d.s+' · Orologiaio '+d.o+'  ('+Math.ceil(3-d.t)+')';if(d.t>=3)win=d.s>d.o}
  if(win==null)return true;
  r.duel=null;r.ds=-1;st.clash=own.clash=false;
- if(win){r.back={t:0,x:r.x,y:r.y,z:r.z};{const dx=r.sx-r.x,dz=r.sz-r.z,l=Math.hypot(dx,dz)||1;own.kx=dx/l*12;own.kz=dz/l*12;own.vy=6}say('La Stella lo respinge!',1200)}
+ if(win){r.back={t:0,x:r.x,y:r.y,z:r.z};{const dx=r.sx-r.x,dz=r.sz-r.z,l=Math.hypot(dx,dz)||1;own.kx=dx/l*12;own.kz=dz/l*12;own.vy=6}say('La Stella lo respinge!',1200);if(st.stop>0)award(si,4)}
  else{r.sure=si;r.vy=-12;r.y=Math.min(r.y,r.gy+3);say('L’Orologiaio vince!',1200)}
  return true}
 // il bot Orologiaio a poca vita ferma il tempo quasi sempre, anche senza barra piena
 function botLowStop(f,dt){
  if(mode!='bot'||f.human||f.t!=0||f.off||f.die||!(f.hp>0&&f.hp<=LOW)){f.lowT=.5;return}
- if(P.some(q=>q.stop>0)||f.held>0||f.stun>0||f.fly)return;
+ if(f.tsc>0||P.some(q=>q.stop>0)||f.held>0||f.stun>0||f.fly)return;
  if((f.lowT-=dt)>0)return;
  f.lowT=2.5;if(Math.random()<.9){f.stop=5;f.cast=.7;ring(f,5,0x8f9bff);say('Rintocco immobile!',900)}}
 function tsStep(dt,stopped){
@@ -1357,6 +1359,7 @@ f.par-=dt;if(f.nopush>0){f.nopush-=dt;f.kx=f.kz=f.held=0;f.vy=Math.min(f.vy,0)}
 f.quiet=(f.quiet||0)+dt;f.brew=Math.min(12,(f.brew||0)+dt);
 if(f.t==2&&!f.calm&&f.human){if(f.brew>=12){f.sick=8;if(!f.ripeSaid&&f===P[0])say('Veleno maturo: ora consuma anche te',1600);f.ripeSaid=true}else f.ripeSaid=false}
 if(f.sick>0){f.sick-=dt;if(f.hp>15)f.hp=Math.max(15,f.hp-2.5*dt)}
+if(f.hp<f.lhp)f.dmgT=1;else if(f.dmgT>0)f.dmgT-=dt;f.lhp=f.hp;
 f.cd-=dt;f.atk-=dt;f.hurt-=dt;f.cast-=dt;if(f.stop<=0)f.en=Math.min(100,f.en+6*dt);
 f.guard=!!c.g;let mv=0;
 if(f.t==4){if(f.hurt<=0)bomber(f,o,c,dt);c={...c,s:0,sig:0,final:0}}
@@ -1369,7 +1372,8 @@ if(f.t==3&&f.evS&&f.human){let fire=false;
  if(f.lockH){f.ht=0}
  else if(c.final){f.ht=(f.ht||0)+dt;fire=f.ht>=.35}
  else{if(f.ht>0&&f.ht<.35&&!(f.stop>0)&&f.hurt<=0){
-   if(f.en<50)say('Serve 50% di barra',700);
+   if(f.tsc>0)say('Stop temporale tra '+Math.ceil(f.tsc)+' s',700);
+   else if(f.en<50)say('Serve 50% di barra',700);
    else{f.en-=50;f.stop=2.5;f.cast=.7;P.forEach(q=>{if(q!==f)q.stop=0});ring(f,5,0xbff4ff);say('Blocco del tempo!',1100)}}
   f.ht=0}
  c={...c,final:fire}}
@@ -1622,6 +1626,7 @@ if(f.t==3){const d=dist(f,o),lv=Math.abs(o.y-f.y)<1.6;
  return}
 if(f.t==0){if(me&&c.s&&!c.final){f.en-=20;f.cd=.9;f.mk='i';f.mt=DUR.i;const hitIt=dist(f,o)<10&&Math.abs(o.y-f.y)<2&&facing(f,o);f.link=null;ring(f,1.5,0x8f9bff);
 if(hitIt){hit(o,8,f);o.held=.7;ring(o,1.5,0x8f9bff)}say(hitIt?'Lancetta del tempo!':'Lancetta a vuoto',700);return}
+if((me?c.final:c.s)&&f.tsc>0){if(me)say('Stop temporale tra '+Math.ceil(f.tsc)+' s',700);return}
 if((me?c.final:c.s)&&f.en>=(me?100:70)&&f.stop<=0){if(!me)f.en-=70;f.cd=.1;f.cast=.7;f.stop=5;o.guard=false;say('Rintocco immobile!',600)}return}
 const inFront=r=>dist(f,o)<r&&Math.abs(o.y-f.y)<2&&facing(f,o);
 if(me&&c.final){if(f.en>=100&&inFront(6)){f.en=0;f.cd=1.5;f.cast=1;o.guard=false;o.held=o.zap=1.4;hit(o,0,f);o.ca='scossa';o.hp=Math.max(0,o.hp-50);f.link={o,t:1.4};say('Scossa spiritica!',1400)}}
@@ -1707,10 +1712,12 @@ if(run&&!(cmdOpen&&mode=='bot')){
     f.ca='volo';impact(f,8+n*2);if(n>1)say('Il tempo riprende: impatto x'+n,900)});if(left>0&&(left-=dt)<=0)left=-1}
   [P[0],pvp?P[1]:null].forEach((f,i)=>{if(!f||f.t!=3)return;const c=controls(i?remote:keys),press=c.final&&!f.hw;f.hw=c.final;if(!c.final)f.lockH=false;
    if(!press||!frozen(f)||f.hp<=0||f.die)return;const w=P.find(o=>o!==f&&o.t==0&&o.stop>0);if(!w)return;
+   if(f.tsc>0){if(!i)say('Stop temporale tra '+Math.ceil(f.tsc)+' s',700);return}
    if(f.en<50){if(!i)say('Serve 50% di barra',700);return}
    f.en-=50;f.ht=0;P.forEach(o=>o.stop=0);f.stop=f.evS?2.5:3;f.foe=w;f.lockH=true;f.cast=.7;f.hurt=f.held=0;ring(f,5,0xbff4ff);say('Blocco del tempo!',1100)});
   P.forEach((f,i)=>{if(f.off)return;if(f.clash&&f.hp>0)return pose(f,0);if(frozen(f))return pose(f,0);if(f.hp<=0){if(!f.die)die(f);return dieStep(f,dt)}if(f.dummy&&!f.fly){f.x=f.hx;f.z=f.hz;f.y=f.vy=f.kx=f.kz=0;return step(f,P[0],{},dt)}const o=!i?near:pvp?P[0]:prey(f,dt);step(f,o,i==0?controls(keys):pvp?controls(remote):cpu(f,o,dt),dt)});
   if(!rolls.some(r=>r.duel))P.forEach(f=>f.stop-=dt);
+  P.forEach(f=>{if(f.stop>0)f.tsc=5;else if(f.tsc>0)f.tsc-=dt});
   tsStep(dt,P.some(f=>f.stop>0));
   if(!anyStop){tanks(dt);artifacts(dt)}
   P.forEach(f=>{f.crash-=dt;if(!f.off&&!(f.crash>0)&&(f.fly||Math.hypot(f.kx||0,f.kz||0)>8)){f.crash=.15;smash(f.x,f.y+1,f.z,.8)}});

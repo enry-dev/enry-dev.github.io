@@ -71,6 +71,21 @@ function executeConsoleCommand(command) {
   const commandName = parts[0].toLowerCase();
   const objectName = parts[1] && parts[1].toLowerCase();
 
+  if (commandName === '/test' && parts.length === 2 && objectName === 'spawnultrabike') {
+    const bikeTypes = Object.keys(BIKE_TYPES);
+    const vehicleType = bikeTypes[Math.floor(Math.random() * bikeTypes.length)];
+    const beforeCount = worldVehicles.length;
+    const spawned = spawnCivilVehiclesInFront([vehicleType], false);
+    if (!spawned) {
+      showToast('Impossibile spawnare la moto: spazio insufficiente');
+      return;
+    }
+
+    Workshop.maxOutVehicle(worldVehicles[beforeCount]);
+    showToast(`Moto ${vehicleType} spawnata e maxata in officina`);
+    return;
+  }
+
   if (commandName === '/test' && parts.length === 2 &&
       (objectName === 'spawnallbikes' || objectName === 'spawnallcars')) {
     const vehicleTypes = objectName === 'spawnallbikes'
@@ -170,6 +185,25 @@ function executeConsoleCommand(command) {
     return;
   }
 
+  // test: /vehicle fuel [percentuale], senza numero porta il serbatoio all'1%
+  if (commandName === '/vehicle' && objectName === 'fuel') {
+    const percent = parts.length === 2 ? 1 : Number(parts[2]);
+    if (parts.length > 3 || !(percent >= 0 && percent <= 100)) {
+      showToast('Uso: /vehicle fuel <0-100>');
+      return;
+    }
+    if (!car) {
+      showToast('Nessun veicolo');
+      return;
+    }
+
+    car.userData.fuel = Workshop.fuelCapacity(car) * percent / 100;
+    car.userData.fuelEmptyNotified = false;
+    updateHUD();
+    showToast(`Carburante impostato al ${percent}%`);
+    return;
+  }
+
   if (commandName === '/vehicle' && objectName === 'velocity') {
     const maxVelocity = Number(parts[2]);
     if (parts.length !== 3 || !/^\d+$/.test(parts[2]) || !Number.isInteger(maxVelocity) || maxVelocity < 1 || maxVelocity > 1000) {
@@ -242,7 +276,14 @@ function applyGraphicsQuality() {
   const requested = isMobileDevice ? settings.mobilePixelRatio : settings.pixelRatio;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, requested === null ? 2 : requested));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  Perf.reset(renderer.getPixelRatio());
   document.body.classList.toggle('quality-low', graphicsQuality === 'low');
+
+  // dettagli di alberi e arredo: bassa = base, media = +1, alta = +2
+  const detailLevel = {low: 0, medium: 1, high: 2}[graphicsQuality];
+  WorldKit.detailMeshes.forEach(mesh => {
+    mesh.visible = (detailLevel === undefined ? 2 : detailLevel) >= mesh.userData.tier;
+  });
 
   // luci puntiformi fisse (casa, officina): pesano su ogni pixel, spente in bassa
   scene.children.forEach(object => {
@@ -416,8 +457,27 @@ function init() {
       hud.style.display = hudVisible ? 'block' : 'none';
       return;
     }
+    if (BigMap.isOpen()) {
+      e.preventDefault();
+      BigMap.key(e);
+      return;
+    }
+    if (key === 'm' && running && !paused && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      BigMap.open();
+      return;
+    }
     if (key === 'escape' && running) {
+      if (e.repeat) return;
       togglePause();
+      return;
+    }
+    // cambio marce
+    if (running && !paused && mode === 'car' && (key === 'arrowup' || key === 'arrowdown' || key === 'n')) {
+      e.preventDefault();
+      if (!e.repeat) {
+        if (key === 'n') setAutomaticGearbox();
+        else shiftGear(key === 'arrowup' ? 1 : -1);
+      }
       return;
     }
     if (key === ' ' && running && mode === 'foot') e.preventDefault();
@@ -428,6 +488,7 @@ function init() {
   });
   window.addEventListener('keyup', e => {
     const key = e.key.toLowerCase();
+    handleKeyUp(e);
     if (document.activeElement === commandInput) return;
     keys[key] = false;
   });

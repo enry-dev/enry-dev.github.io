@@ -101,7 +101,7 @@ const Workshop = (() => {
       prices: [500, 1000, 1800], values: [0, 4, 7, 11]},
     {id: 'nitro_refill', group: 'nitro', name: 'Ricarica nitro', info: 'Il serbatoio si ricarica più in fretta',
       prices: [300, 700], values: [1, 1.7, 2.6], needs: 'nitro'},
-    // ---- impennata (solo moto): durata in secondi, di serie è breve ----
+    // ---- impennata (moto e quad): durata in secondi, di serie è breve ----
     {id: 'wheelie', group: 'wheelie', name: 'Impennata prolungata', info: 'Più a lungo in impennata',
       prices: [300, 700, 1400], values: [3, 5, 8, 12]}
   ];
@@ -113,6 +113,27 @@ const Workshop = (() => {
     fullRechargeSeconds: 24,            // tempo per ricaricare un serbatoio vuoto (livello base)
     cooldown: 1.5,                      // pausa prima che inizi a ricaricarsi
     minToStart: 0.4                     // serbatoio minimo per poterlo accendere
+  };
+
+  const FUEL_CAPACITY = {
+    sedan: 55, hatch: 45, suv: 75, supercar: 78,
+    truck: 180, closedTruck: 180,
+    scooter: 8, naked: 17, cruiser: 18, supermoto: 12, quad: 14
+  };
+  // il tempo di gioco è compresso: stessi rapporti tra veicoli, serbatoi che calano 10 volte più in fretta
+  const FUEL_TIME_SCALE = 10;
+  const FUEL_USE = {
+    sedan: {idle: 0.8, fullThrottle: 28},
+    hatch: {idle: 0.65, fullThrottle: 22},
+    suv: {idle: 1, fullThrottle: 38},
+    supercar: {idle: 1.3, fullThrottle: 80},
+    truck: {idle: 2.2, fullThrottle: 75},
+    closedTruck: {idle: 2.2, fullThrottle: 75},
+    scooter: {idle: 0.25, fullThrottle: 3},
+    naked: {idle: 0.4, fullThrottle: 11},
+    cruiser: {idle: 0.45, fullThrottle: 9},
+    supermoto: {idle: 0.4, fullThrottle: 14},
+    quad: {idle: 0.35, fullThrottle: 8}
   };
 
   const NITRO_FLAMES = [
@@ -811,6 +832,7 @@ const Workshop = (() => {
   // 3. AGGIORNAMENTO PER FRAME
   // =====================================================================
   function update(dt) {
+    updateFuel(dt);
     updateNitro(dt);
     updateWheelie(dt);
     if (!site) return;
@@ -909,6 +931,60 @@ const Workshop = (() => {
   }
 
   const upgradeById = id => UPGRADES.find(item => item.id === id);
+
+  function fuelCapacity(v) {
+    const type = v && v.userData && v.userData.vehicleType;
+    return FUEL_CAPACITY[type] || 55;
+  }
+
+  function initializeFuel(v, civilian = false) {
+    if (!v || !v.userData) return 0;
+    if (!Number.isFinite(v.userData.fuel)) {
+      const capacity = fuelCapacity(v);
+      v.userData.fuel = civilian ? capacity * (0.61 + Math.random() * 0.39) : capacity;
+    }
+    return v.userData.fuel;
+  }
+
+  function getFuelPercent(v) {
+    if (!v) return 0;
+    return Math.max(0, Math.min(100, initializeFuel(v) / fuelCapacity(v) * 100));
+  }
+
+  function updateFuel(dt) {
+    if (mode !== 'car' || !car || menuOpen || car.userData.isWrecked) return;
+    const u = car.userData;
+    initializeFuel(car);
+    if (u.fuel <= 0) {
+      notifyEmpty(u);
+      return;
+    }
+
+    const maxSpeed = Math.max(1, u.maxSpeedNow || 50);
+    const speedLoad = Math.min(1, Math.abs(carSpeed) / maxSpeed);
+    const accelerating = !!keys.w || (!!keys.s && carSpeed <= 0);
+    // a gas aperto conta la resistenza dell'aria (quadratica); in rilascio quasi solo il minimo
+    const engineLoad = accelerating ? 0.35 + 0.65 * speedLoad * speedLoad : 0.06 * speedLoad;
+    const turboLevel = Math.max(0, Math.min(2, Number(u.mods && u.mods.turbo) || 0));
+    const fuelRate = FUEL_USE[u.vehicleType] || FUEL_USE.sedan;
+    const litersPerHour = (fuelRate.idle +
+      (fuelRate.fullThrottle - fuelRate.idle) * engineLoad) * (1 + turboLevel * 0.25) *
+      (u.nitroActive ? 1.8 : 1) * FUEL_TIME_SCALE;
+    const previousFuel = u.fuel;
+    u.fuel = Math.max(0, u.fuel - litersPerHour * dt / 3600);
+
+    const reserve = fuelCapacity(car) * 0.15;
+    if (previousFuel > reserve && u.fuel <= reserve) showToast('Riserva! Cerca un benzinaio');
+
+    if (u.fuel === 0) notifyEmpty(u);
+  }
+
+  function notifyEmpty(u) {
+    if (u.fuelEmptyNotified) return;
+    u.fuelEmptyNotified = true;
+    GameAudio.playFuelEmptySound();
+    showToast('Carburante esaurito: compra una tanica dal benzinaio');
+  }
 
   function nitroInfo(v) {
     const mods = v && v.userData && v.userData.mods;
@@ -1354,6 +1430,7 @@ const Workshop = (() => {
     u.speedMult = 1;
     u.health = 100;
     u.collisionCooldown = 0;
+    Damage.restore(v);
     (u.bodyMats || []).forEach(material => material.color.copy(material.userData.baseColor));
     if (u.breakEffects) {
       if (u.breakEffects.parent) u.breakEffects.parent.remove(u.breakEffects);
@@ -1500,7 +1577,7 @@ const Workshop = (() => {
       const nitro = UPGRADES.filter(item => item.group === 'nitro').map(upgradeRow).join('');
       const wheelie = supportsWheelie(vehicle)
         ? `<h3>Impennata · tasto Q</h3>${UPGRADES.filter(item => item.group === 'wheelie').map(upgradeRow).join('')}` +
-          note('Si può impennare solo alla velocità massima della moto.')
+          note('Si può impennare solo alla velocità massima del veicolo.')
         : '';
       return `${mechanics}<h3>Nitro · doppio tocco su W</h3>${nitro}` +
         note('Premi W due volte di fila e tieni premuto per attivare il nitro. Si ricarica da solo quando non lo usi.') + wheelie;
@@ -1566,8 +1643,7 @@ const Workshop = (() => {
     aiming = false;
     document.getElementById('crosshair').classList.remove('aiming');
     document.getElementById('scope-vignette').classList.remove('active');
-    document.getElementById('speed-val').textContent = '0';
-    document.getElementById('speed-gauge-fill').style.width = '0%';
+    updateSpeedometer(0);
     setVehicleBrakeLights(vehicle, false);
     openness = 0;
     placeShutter();
@@ -1654,6 +1730,11 @@ const Workshop = (() => {
 
   function startNitro(source) {
     if (menuOpen || mode !== 'car' || !car || car.userData.isWrecked) return false;
+    initializeFuel(car);
+    if (car.userData.fuel <= 0) {
+      showToast('Serbatoio vuoto');
+      return false;
+    }
     const info = nitroInfo(car);
     if (!info.level) return false;
     const u = car.userData;
@@ -1717,7 +1798,7 @@ const Workshop = (() => {
   function updateNitro(dt) {
     if (nitroVehicle) {
       const u = nitroVehicle.userData;
-      const driving = mode === 'car' && nitroVehicle === car && !u.isWrecked && !menuOpen;
+      const driving = mode === 'car' && nitroVehicle === car && !u.isWrecked && !menuOpen && u.fuel > 0;
       if (!driving || (nitroSource === 'key' && !keys['w'])) {
         stopNitro();
       } else {
@@ -1763,7 +1844,7 @@ const Workshop = (() => {
   }
 
   // =====================================================================
-  // 7. IMPENNATA (tieni premuto Q in moto)
+  // 7. IMPENNATA (tieni premuto Q in moto o quad)
   // =====================================================================
   const WHEELIE = {
     maxAngle: 0.62,        // inclinazione massima (rad)
@@ -1775,12 +1856,12 @@ const Workshop = (() => {
     startSpeed: 0.95,      // per partire serve il 95% della velocità massima della moto
     keepSpeed: 0.9         // per restare in impennata non si può scendere sotto il 90%
   };
-  let wheelieCar = null;   // ultima moto toccata, per farla riabbassare
+  let wheelieCar = null;   // ultimo veicolo toccato, per farlo riabbassare
   let lastWheeliePct = -1;
   let wheelieSpeedReady = false;
   let prevQ = false;
 
-  const supportsWheelie = v => !!v && !!v.userData && v.userData.isBike === true && !v.userData.isQuad && !!v.userData.chassis;
+  const supportsWheelie = v => !!v && !!v.userData && v.userData.isBike === true && !!v.userData.chassis;
 
   // secondi di impennata disponibili (cresce con l'upgrade)
   function wheelieDuration(v) {
@@ -1788,7 +1869,7 @@ const Workshop = (() => {
     return upgradeById('wheelie').values[mods ? mods.wheelie : 0];
   }
 
-  // velocità massima "a riposo" della moto, senza il boost temporaneo del nitro
+  // velocità massima "a riposo" del veicolo, senza il boost temporaneo del nitro
   function wheelieTopSpeed(v) {
     const u = v.userData;
     if (!u.maxSpeedNow) return Infinity;
@@ -2035,8 +2116,26 @@ const Workshop = (() => {
     return true;
   }
 
+  function maxOutVehicle(v) {
+    const data = {};
+    for (const [kind, cosmetic] of Object.entries(COSMETICS)) {
+      if (kind === 'rims' && !hasStockRims(v)) continue;
+      if (cosmetic.supported && !cosmetic.supported(v)) continue;
+      const options = cosmetic.list.filter(item => item.price > 0);
+      if (options.length) data[kind] = pickRandom(options).id;
+    }
+    UPGRADES.forEach(item => {
+      if (item.group === 'wheelie' && !supportsWheelie(v)) return;
+      data[item.id] = item.prices.length;
+    });
+
+    netWrite(v, data);
+    if (data.nitro) v.userData.nitroFuel = nitroInfo(v).capacity;
+    return true;
+  }
+
   return {
-    randomCivilianMods,
+    randomCivilianMods, maxOutVehicle, initializeFuel, getFuelPercent, fuelCapacity,
     net: {read: netRead, write: netWrite, repair, nitro: netNitro},
     build, update, updateCamera, constrainCamera, handleKey, onKeyDown, getPerformance,
     getFovBoost: () => nitroFovBoost,

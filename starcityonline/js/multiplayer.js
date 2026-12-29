@@ -79,8 +79,8 @@
     byId.forEach((p, id) => {  // sparito presso l'host = morto
       if (id === undefined) return;
       known.delete(id);
-      spawnDeathAnimation(p.mesh);
-      dropPed(p);
+      pedestrians.splice(pedestrians.indexOf(p), 1);
+      Ragdoll.shot(p.mesh);
     });
   }
 
@@ -109,6 +109,25 @@
       if (!gone.has(id)) { gone.add(id); sendAll({k: 'pdead', i: id}); }
     });
   }
+
+  // investito: cade a terra su tutti gli schermi, senza andare in pezzi
+  window.PedNet = {
+    hit(p, vx, vz) {
+      if (!p.netId) return;
+      known.delete(p.netId);
+      gone.add(p.netId);
+      sendAll({k: 'phit', i: p.netId, v: [vx, vz]});
+    },
+    receive(msg) {
+      const p = pedestrians.find(q => q.netId === msg.i);
+      if (!p || !Array.isArray(msg.v) || !msg.v.every(Number.isFinite)) return;
+      known.delete(p.netId);
+      gone.add(p.netId);
+      pedestrians.splice(pedestrians.indexOf(p), 1);
+      Ragdoll.spawn(p.mesh, msg.v[0], msg.v[1]);
+      playKillSound();
+    }
+  };
 
   function hostPedEvent(msg) {
     if (msg.k === 'padd') return void (msg.l && addPed(msg.l, msg.x, msg.z));
@@ -471,7 +490,7 @@
     const [builder] = v.userData.net;
     if (builder === 'buildMotorcycle' || builder === 'buildQuad') mountBikeRider(v, driver);
     else {
-      const seat = builder === 'buildClosedTruck' ? {x: 0, y: 0.7, z: 0.1, s: 1.12} : v.userData.seat;
+      const seat = builder === 'buildClosedTruck' ? TRUCK_SEAT : v.userData.seat;
       driver.position.set(seat.x, seat.y, seat.z);
       driver.scale.setScalar(seat.s);
       v.add(driver);
@@ -520,7 +539,7 @@
         v = window[name](...args);
         v.position.set(x, 0, z);
         v.rotation.y = r;
-        Object.assign(v.userData, {netId: id, health: 100, netHealth: 100, driveSpeed: 20,
+        Object.assign(v.userData, {netId: id, health: 100, netHealth: 100, driveSpeed: 13,
           isPlayerOwned: id === 1});
         worldVehicles.push(v);
         if (id === 1) car = v;
@@ -713,6 +732,7 @@
   }
 
   function die() {
+    if (Crash.isFatal()) return; // già morto in un incidente
     if (performance.now() - diedAt < 1500) return;
     diedAt = performance.now();
     showLocalDeathAnimation();
@@ -803,8 +823,8 @@
     const g = PoliceModels.createCar();
     Object.assign(g.userData, {vx: 0, vz: 0, speedMult: 1, collisionCooldown: 0, vehicleType: 'police',
       isPolice: true, isAbandonedPolice: true, hasDriver: false, driverMesh: null,
-      seat: {x: -0.4, y: -0.18, z: 0.3, s: 0.9}, cabinFloorY: 0.3, cabinRoofY: 1.8,
-      collisionRadius: 2.2, commandMaxKmh: 120, health: 100});
+      seat: {x: 0.4, y: -0.18, z: 0.3, s: 0.9}, cabinFloorY: 0.3, cabinRoofY: 1.8,
+      collisionRadius: 2.2, health: 100});
     scene.add(g);
     return g;
   };
@@ -889,7 +909,7 @@
     const v = window.buildPoliceNet();
     v.position.set(msg.x, 0, msg.z);
     v.rotation.y = msg.r;
-    Object.assign(v.userData, {netId: msg.i, driveSpeed: 20});
+    Object.assign(v.userData, {netId: msg.i, driveSpeed: 13});
     worldVehicles.push(v);
   }
 
@@ -925,9 +945,10 @@
   const byNet = id => worldVehicles.find(v => v.userData.netId === id && !v.userData.isWrecked);
 
   function sit(mesh, v, index) {
-    const d = v.userData.net[0] === 'buildClosedTruck' ? {x: 0, y: 0.7, z: 0.1, s: 1.12} : v.userData.seat;
+    mesh.userData.driving = true; // seduto: nessun ingrandimento
+    const d = v.userData.net[0] === 'buildClosedTruck' ? TRUCK_SEAT : v.userData.seat;
     const side = Math.abs(d.x) || 0.45;
-    mesh.position.set(index === 2 ? -side : side, d.y, index > 1 ? d.z - 0.95 : d.z);
+    mesh.position.set(index === 2 ? side : -side, d.y, index > 1 ? d.z - 0.95 : d.z);
     mesh.rotation.set(0, 0, 0);
     mesh.scale.setScalar(d.s);
     const limbs = mesh.userData.limbs;
@@ -1003,7 +1024,8 @@
       if (state.health <= 0) {
         if (respawnPending) return;
         respawnPending = true;
-        showLocalDeathAnimation();
+        // negli incidenti niente frantumazione: il corpo resta disteso
+        if (!Crash.isFatal()) showLocalDeathAnimation();
         Object.keys(keys).forEach(key => {keys[key] = false;});
         mouseHeld = false;
         stopRiding(false);
@@ -1013,6 +1035,7 @@
           respawnPending = false;
           selfDeathInProgress = false;
           selfDeathCameraPose = null;
+          Crash.reset();
           arrest(false);
         }, BUSTED_SCREEN_DURATION);
         return;
@@ -1030,12 +1053,15 @@
       const v = r.ride, f = r.state.f;
       if (!v || !r.state.v || !f || state.health <= 0) return;
       const h = v.rotation.y;
-      if (Math.hypot(Math.sin(h) * f[0] + f[1], Math.cos(h) * f[0] + f[2]) < 1) return;  // veicolo praticamente fermo
+      v.userData.runningOver = Math.hypot(Math.sin(h) * f[0] + f[1], Math.cos(h) * f[0] + f[2]) >= 1;
+      if (!v.userData.runningOver) return;  // veicolo praticamente fermo
       const dx = player.position.x - v.position.x, dz = player.position.z - v.position.z;
-      const side = dx * Math.cos(h) - dz * Math.sin(h), ahead = dx * Math.sin(h) + dz * Math.cos(h);
+      const side = dx * Math.cos(h) - dz * Math.sin(h);
+      let ahead = dx * Math.sin(h) + dz * Math.cos(h);
       const kind = v.userData.net ? v.userData.net[0] : '';
-      const [width, length] = kind === 'buildClosedTruck' ? [1.4, 3.4]
+      const [width, length] = kind === 'buildClosedTruck' ? [1.7, 5.35]
         : kind === 'buildMotorcycle' || kind === 'buildQuad' ? [0.6, 1.1] : [1.05, 2.3];
+      if (kind === 'buildClosedTruck') ahead += 3.5;  // centro della sagoma, rimorchio compreso
       // di striscio o fuori dalla sagoma: si azzera
       if (Math.abs(side) > width || Math.abs(ahead) > length + 1) { r.entry = 0; return; }
       if (!r.entry) { r.entry = Math.sign(ahead) || 1; return; }
@@ -1132,7 +1158,7 @@
       r: round(o.rotation.y), v: driving ? car.userData.netId || null : null,
       c: driving ? modsOf(car) : null, x: driving && !!car.userData.nitroActive,
       f: driving ? [carSpeed, carDriftVelocity.x, carDriftVelocity.z].map(round) : null,
-      a: driving ? poseOf(car) : null});
+      a: driving ? poseOf(car) : null, z: !driving && Crash.isFatal() ? 1 : 0});
   }
   setInterval(sendPlayer, 1000 / 30);
 
@@ -1201,6 +1227,10 @@
       else if (msg.k === 'die') showDeath(msg.id);
       else if (msg.to === myId) hurt(msg.a, msg.by);
       return;
+    }
+    if (msg.k === 'phit') {
+      if (isHost) sendAll(msg, from);
+      return PedNet.receive(msg);
     }
     if (['pdead', 'pknock', 'padd'].includes(msg.k)) return void (isHost && hostPedEvent(msg));
     const target = worldVehicles.find(v => v.userData.netId === msg.v);
@@ -1367,13 +1397,27 @@
         const dist = Math.hypot(s.p[0] - a.position.x, s.p[2] - a.position.z);
         approach(a, s.p[0], s.p[2], s.r, k);
         a.position.y = s.p[1];
-        animateHumanoid(a, Math.min(10, dist * 20), dt);
+        if (!s.z) animateHumanoid(a, Math.min(10, dist * 20), dt);
       }
+      lieDown(r, !v && !!s.z);
       const at = v || a;
       r.avatar.visible = r.tag.visible = !(performance.now() < r.hiddenUntil);
       r.tag.position.set(at.position.x, at.position.y + 2.5 + r.seat * 0.4, at.position.z);
     });
   })();
+
+  // posa del corpo di chi è morto in un incidente (la stessa che vede lui)
+  function lieDown(r, down) {
+    if (down === !!r.down) return;
+    r.down = down;
+    const a = r.avatar, limbs = a.userData.limbs || {};
+    a.rotation.order = down ? 'YXZ' : 'XYZ';
+    a.rotation.x = down ? Math.PI / 2 : 0;
+    const pose = {leftArm: [-2.6, -0.8], rightArm: [-0.4, 0.9], leftLeg: [0.25, -0.2], rightLeg: [-0.1, 0.25]};
+    for (const [name, [x, z]] of Object.entries(pose)) {
+      if (limbs[name]) limbs[name].rotation.set(down ? x : 0, 0, down ? z : 0);
+    }
+  }
 
   // ---------- interfaccia ----------
   // struttura in index.html, stile in css/style.css

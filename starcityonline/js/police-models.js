@@ -157,6 +157,8 @@ const PoliceModels = (() => {
     const paint = new THREE.MeshStandardMaterial({vertexColors: true, metalness: 0.28, roughness: 0.34});
     registerBodyMat(group, paint);
     paintedMesh(chassis, 'car|body', carBodyPieces, paint);
+    [-1, 1].forEach(x => [-1.4, 1.4].forEach(z =>
+      vArc(chassis, A.black, 0.53, 0.03, Math.PI, 0.08, x * 1.06, 0.42, z)));
 
     // vetri più chiari di quelli civili, così si vede chi c'è a bordo
     const glassMaterial = shared('car|glassMat', () => new THREE.MeshStandardMaterial({
@@ -203,13 +205,12 @@ const PoliceModels = (() => {
 
     // agenti seduti: autista, passeggero e terzo uomo dietro
     u.crew = [[-0.44, 0.15], [0.44, 0.15], [0.38, -0.82]].map(([x, z], seat) => {
-      const mesh = new THREE.Mesh(officerBustGeometry(false, seat), ActorKit.vertexMaterial(0.6, 0.15));
-      mesh.scale.setScalar(CREW_SCALE);
-      mesh.position.set(x, 1.61 - 2.03 * CREW_SCALE, z);
-      mesh.visible = seat === 0;
-      mesh.userData.seat = seat;
-      chassis.add(mesh);
-      return mesh;
+      const member = createCrewMember(seat);
+      member.scale.setScalar(CREW_SCALE);
+      member.position.set(x, 1.38 - Humans.HEAD * CREW_SCALE, z);
+      member.visible = seat === 0;
+      chassis.add(member);
+      return member;
     });
 
     // portiere bianche con scritta
@@ -236,86 +237,116 @@ const PoliceModels = (() => {
   // =====================================================================
   // AGENTI
   // =====================================================================
-  function torsoShell(grow, bottom, top, profile) {
-    const geometry = new THREE.LatheGeometry(
-      profile.map(([r, y]) => new THREE.Vector2(r * 0.3 * grow, bottom + y * (top - bottom))), 18);
-    geometry.scale(1.1, 1, 0.74);
-    return geometry;
+  // gli agenti sono persone vere (vedi humans.js) con la divisa sopra
+  function officerLook(tactical, overrides = {}) {
+    const sex = overrides.sex || (Math.random() < 0.3 ? 'f' : 'm');
+    const pick = ActorKit.pick;
+    return Humans.randomLook(Object.assign({
+      sex,
+      age: pick(['young', 'adult', 'adult']),
+      build: pick(['slim', 'average', 'average', 'average', 'heavy']),
+      hairStyle: sex === 'f' ? pick(['bun', 'ponytail', 'bun']) : pick(['short', 'short', 'buzz', 'side']),
+      beard: sex === 'f' ? 'none' : pick(['none', 'none', 'stubble', 'stubble', 'moustache']),
+      top: 'shirt', topColor: tactical ? COLORS.dark : 0x9cc4ee, stripes: false,
+      bottom: 'trousers', pants: tactical ? COLORS.black : COLORS.navy,
+      shoes: COLORS.black, shoeStyle: 'boot',
+      glasses: !tactical && Math.random() < 0.2, sunglasses: !tactical && Math.random() < 0.18,
+      hat: null, bag: null, watch: true,
+      height: (sex === 'f' ? 0.95 : 1) * (0.95 + (Math.random() + Math.random()) * 0.065),
+      gait: {stride: 1, arm: 0.95, sway: 0.8, lean: 0}
+    }, overrides));
   }
 
-  function uniformPieces(tactical) {
+  // divisa appoggiata sul busto
+  function uniformPieces(tactical, look) {
     const C = COLORS;
+    const shape = Humans.torsoShape(look);
+    const z = (x, y, grow) => shape.front(x, y, grow);
+    const zBack = (y, grow) => shape.surf(y, Math.PI, grow)[2];
+    const band = (from, to, color, grow) => [Humans.torsoShell(shape, Humans.span(from, to, 2), () => color, grow), undefined];
+    const vest = (from, to, color, grow) => [Humans.torsoShell(shape, Humans.span(from, to, 8), () => color, grow), undefined];
+    const item = (w, h, d, x, y, grow, color) => [box(w, h, d, x, y, z(x, y, grow), 0, x * 3.2), color];
+    const side = shape.at(1.0).w;
     const pieces = [
-      // cinturone con tasche, fondina, manette
-      [torsoShell(0.98, 0.66, 0.76, [[1, 0], [1, 1]]), C.black],
-      [box(0.1, 0.075, 0.03, 0, 0.71, 0.225), tactical ? C.steel : C.gold],
-      [box(0.11, 0.13, 0.08, -0.24, 0.69, 0.17, 0, -0.6), C.black],
-      [box(0.11, 0.13, 0.08, 0.24, 0.69, 0.17, 0, 0.6), C.black],
-      [box(0.09, 0.28, 0.14, 0.37, 0.6, 0.0), C.dark],
-      [box(0.06, 0.1, 0.08, 0.38, 0.77, -0.02), C.black],
-      [cyl(0.032, 0.038, 0.46, -0.37, 0.52, -0.02, 0.08), C.black],
-      [new THREE.TorusGeometry(0.06, 0.016, 6, 14).translate(-0.14, 0.68, -0.23), C.steel],
+      // cinturone con tasche, fondina e manette
+      band(1.02, 1.075, C.black, 0.017),
+      item(0.042, 0.032, 0.012, 0, 1.048, 0.022, tactical ? C.steel : C.gold),
+      item(0.052, 0.062, 0.035, -0.08, 1.04, 0.025, C.black),
+      item(0.052, 0.062, 0.035, 0.08, 1.04, 0.025, C.black),
+      [box(0.045, 0.16, 0.085, side + 0.033, 0.96, 0.0), C.dark],
+      [box(0.03, 0.055, 0.045, side + 0.036, 1.065, -0.012), C.black],
+      [cyl(0.015, 0.018, 0.26, -side - 0.03, 0.93, -0.01, 0.08), C.black],
+      [new THREE.TorusGeometry(0.03, 0.008, 6, 14).translate(-0.07, 1.035, zBack(1.035, 0.03)), C.steel],
       // radio sulla spalla con antenna
-      [box(0.09, 0.14, 0.06, -0.2, 1.3, 0.23), C.black],
-      [cyl(0.008, 0.008, 0.17, -0.22, 1.44, 0.22), C.black]
+      item(0.038, 0.068, 0.03, -0.09, 1.43, 0.045, C.black),
+      [cyl(0.0035, 0.0035, 0.075, -0.1, 1.497, z(-0.09, 1.43, 0.045)), C.black]
     ];
     if (tactical) {
       pieces.push(
         // giubbotto antiproiettile con caricatori
-        [torsoShell(1.1, 0.8, 1.36, [[0.82, 0], [0.97, 0.35], [1.08, 0.7], [0.98, 0.92], [0.72, 1]]), C.black],
-        [box(0.12, 0.2, 0.09, -0.15, 0.92, 0.265), C.dark],
-        [box(0.12, 0.2, 0.09, 0, 0.92, 0.275), C.dark],
-        [box(0.12, 0.2, 0.09, 0.15, 0.92, 0.265), C.dark],
-        [box(0.34, 0.1, 0.03, 0, 1.17, 0.262), C.white],
-        [box(0.38, 0.13, 0.03, 0, 1.14, -0.262), C.white]
+        vest(1.09, 1.43, C.black, 0.026),
+        item(0.062, 0.105, 0.04, -0.072, 1.165, 0.042, C.dark),
+        item(0.062, 0.105, 0.04, 0, 1.165, 0.042, C.dark),
+        item(0.062, 0.105, 0.04, 0.072, 1.165, 0.042, C.dark),
+        item(0.17, 0.048, 0.008, 0, 1.33, 0.031, C.white),
+        [box(0.19, 0.062, 0.008, 0, 1.31, zBack(1.31, 0.031)), C.white]
       );
+      [-1, 1].forEach(s => pieces.push([box(0.05, 0.02, 0.19, s * 0.105, 1.54, -0.006, 0, 0, -s * 0.42), C.black]));
     } else {
       pieces.push(
-        // corpetto blu con bande riflettenti
-        [torsoShell(1.045, 0.8, 1.24, [[0.83, 0], [0.97, 0.45], [1.09, 0.85], [1.07, 1]]), C.blue],
-        [torsoShell(1.065, 0.92, 0.965, [[0.93, 0], [0.97, 1]]), C.white],
-        // colletto, cravatta e bottoni
-        [box(0.1, 0.045, 0.06, -0.075, 1.425, 0.17, 0.5, 0, -0.45), C.white],
-        [box(0.1, 0.045, 0.06, 0.075, 1.425, 0.17, 0.5, 0, 0.45), C.white],
-        [box(0.055, 0.16, 0.02, 0, 1.32, 0.225, -0.18), C.black],
-        [ball(0.014, 0, 1.18, 0.262), C.gold],
-        [ball(0.014, 0, 1.07, 0.258), C.gold],
-        // distintivo e targhetta
-        [cyl(0.047, 0.047, 0.02, 0.14, 1.18, 0.245, Math.PI / 2, 0, 0, 6), C.gold],
-        [box(0.11, 0.032, 0.018, -0.13, 1.14, 0.248), C.white],
-        // spalline
-        [box(0.17, 0.028, 0.12, -0.25, 1.405, 0, 0, 0, 0.24), C.gold],
-        [box(0.17, 0.028, 0.12, 0.25, 1.405, 0, 0, 0, -0.24), C.gold]
+        // corpetto blu con banda riflettente
+        vest(1.09, 1.385, C.blue, 0.014),
+        band(1.165, 1.198, C.white, 0.0165),
+        // cravatta, distintivo e targhetta
+        [Humans.torsoPanel(shape, Humans.span(1.385, 1.565, 6), () => -0.085, () => 0.085, C.black, 0.012, 2), undefined],
+        [cyl(0.022, 0.022, 0.008, 0.082, 1.315, z(0.082, 1.315, 0.02), Math.PI / 2, 0, 0, 6), C.gold],
+        item(0.058, 0.016, 0.006, -0.082, 1.33, 0.02, C.white)
       );
+      // spalline
+      [-1, 1].forEach(s => pieces.push([box(0.085, 0.012, 0.055, s * 0.14, 1.543, -0.008, 0, 0, -s * 0.36), C.gold]));
     }
     return pieces;
   }
 
-  function headwearPieces(tactical) {
+  // copricapo appoggiato sulla testa (coordinate della testa)
+  function headwearPieces(tactical, female) {
     const C = COLORS;
+    const columns = 41;
+    const point = (y, t, grow) => Humans.headPoint(y, t, female, grow);
+    const shell = (rows, low, high, grow, color) => [Humans.grid(rows, columns, (i, j) => {
+      const t = -Math.PI + j / (columns - 1) * Math.PI * 2;
+      const lo = low(t);
+      const [x, y, z] = point(lo + (high - lo) * i / (rows - 1), t, grow);
+      return [x, y, z, color];
+    }, true), undefined];
+    const smooth = v => v < 0 ? 0 : v > 1 ? 1 : v * v * (3 - 2 * v);
+
     if (tactical) {
+      const rim = t => 0.05 - 0.08 * smooth((Math.abs(t) - 0.7) / 1.2);
       return [
-        // casco con visiera alzata e cuffie
-        [new THREE.SphereGeometry(0.325, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.47).translate(0, 1.685, -0.01), C.black],
-        [new THREE.CylinderGeometry(0.33, 0.33, 0.045, 20).translate(0, 1.72, -0.01), C.dark],
-        [box(0.36, 0.1, 0.06, 0, 1.83, 0.29, -0.45), C.grey],
-        [box(0.08, 0.16, 0.13, -0.3, 1.64, -0.02), C.dark],
-        [box(0.08, 0.16, 0.13, 0.3, 1.64, -0.02), C.dark],
-        // passamontagna sul mento
-        [new THREE.SphereGeometry(0.292, 18, 8, 0, Math.PI * 2, Math.PI * 0.64, Math.PI * 0.36).translate(0, 1.65, 0), C.black]
+        // casco con bordo, cuffie, occhiali alzati e passamontagna
+        shell(9, rim, Humans.HEAD_HIGH, 0.032, C.black),
+        shell(2, t => rim(t) - 0.004, 0.06, 0.035, C.dark),
+        [box(0.035, 0.072, 0.06, -0.103, -0.008, -0.012), C.dark],
+        [box(0.035, 0.072, 0.06, 0.103, -0.008, -0.012), C.dark],
+        [box(0.115, 0.03, 0.02, 0, 0.093, point(0.09, 0, 0.036)[2], -0.45), C.grey],
+        shell(9, () => -0.128, -0.043, 0.0045, C.black)
       ];
     }
+    // berretto con fascia, cupola allargata, visiera e fregio
+    const rings = [[0.052, 0.101, 0.119, C.black, -0.006], [0.084, 0.100, 0.118, C.black, -0.006],
+      [0.084, 0.100, 0.118, C.navy, -0.006], [0.128, 0.122, 0.140, C.navy, -0.008],
+      [0.150, 0.114, 0.132, C.navy, -0.009], [0.156, 0.001, 0.001, C.navy, -0.009]];
+    const visor = Humans.grid(3, 17, (i, j) => {
+      const a = -1.0 + j / 8, k = i / 2;
+      const reach = 1 + k * 0.42 * Math.cos(a * 1.3);
+      return [Math.sin(a) * 0.104 * (1 + k * 0.12), 0.058 - k * 0.016, -0.008 + Math.cos(a) * 0.119 * reach, C.black];
+    }, false);
     return [
-      // berretto con fascia, visiera e fregio
-      [cyl(0.265, 0.262, 0.08, 0, 1.863, -0.005, 0, 0, 0, 20), C.black],
-      [cyl(0.325, 0.265, 0.1, 0, 1.948, -0.015, -0.05, 0, 0, 20), C.navy],
-      [cyl(0.305, 0.325, 0.028, 0, 2.011, -0.019, -0.05, 0, 0, 20), C.navy],
-      [cyl(0.2, 0.2, 0.022, 0, 1.826, 0.17, 0.2, 0, 0, 20).scale(1.15, 1, 1), C.black],
-      [box(0.46, 0.018, 0.02, 0, 1.843, 0.258), C.gold],
-      [ball(0.036, 0, 1.933, 0.285), C.gold],
-      // capelli corti dietro la nuca
-      [new THREE.SphereGeometry(0.288, 16, 6, Math.PI * 1.05, Math.PI * 0.9, Math.PI * 0.3, Math.PI * 0.35)
-        .translate(0, 1.65, -0.004), 0x2a1c12]
+      [Humans.loft(rings, 32), undefined],
+      [visor, undefined],
+      [ball(0.014, 0, 0.102, 0.114), C.gold],
+      [box(0.13, 0.008, 0.008, 0, 0.07, 0.11), C.gold]
     ];
   }
 
@@ -337,107 +368,145 @@ const PoliceModels = (() => {
     ];
   }
 
-  // tactical: reparto speciale, schierato quando le stelle sono tante
-  function createOfficer(tactical = false) {
-    const group = new THREE.Group();
+  // vernice a tinta unita per i pezzi della divisa
+  const uniformMaterial = () => Humans.smoothMat(0.72, 0.08, THREE.DoubleSide);
+
+  function dressOfficer(group, tactical) {
     const C = COLORS;
-    const uniform = ActorKit.material(tactical ? C.dark : 0x9cc4ee);
-    group.userData.look = {
-      skin: ActorKit.pick(SKIN_TONES),
-      hairStyle: 'bald',          // i capelli sono parte del copricapo
-      pants: tactical ? C.black : C.navy,
-      shoes: C.black,
-      glasses: !tactical && Math.random() < 0.35
-    };
-
-    const body = new THREE.Mesh(shared('officer|torso', () => new THREE.CylinderGeometry(0.3, 0.3, 1.1, 8)), uniform);
-    body.position.y = 0.9;
-    body.castShadow = true;
-    const head = new THREE.Mesh(shared('officer|head', () => new THREE.SphereGeometry(0.28, 8, 8)),
-      ActorKit.material(group.userData.look.skin, 0.75));
-    head.position.y = 1.65;
-    group.add(body, head);
-    addHumanoidLimbs(group, uniform, 1.1);
-    addSimpleFace(group, 1.65, 1);
-
+    const look = group.userData.look;
+    const female = look.sex === 'f';
     const kind = tactical ? 'swat' : 'patrol';
-    const detail = ActorKit.vertexMaterial(0.6, 0.15);
-    paintedMesh(group, `officer|uniform|${kind}`, () => uniformPieces(tactical), detail);
-    paintedMesh(group, `officer|headwear|${kind}`, () => headwearPieces(tactical), detail);
+    const material = uniformMaterial();
+    const add = (parent, key, factory, castShadow = false) => {
+      const mesh = new THREE.Mesh(shared(key, () => Humans.fuse(factory())), material);
+      mesh.castShadow = castShadow;
+      parent.add(mesh);
+      return mesh;
+    };
+    add(group.userData.chest, `officer|uniform|${kind}|${look.sex}|${look.build}`,
+      () => uniformPieces(tactical, look), true);
+    add(group.userData.head, `officer|headwear|${kind}|${female}`, () => headwearPieces(tactical, female), true);
 
     const limbs = group.userData.limbs;
     ['left', 'right'].forEach(side => {
       const s = side === 'left' ? -1 : 1;
-      // stemma sulla spalla, polsino e banda sui pantaloni
-      paintedMesh(limbs[`${side}Arm`], `officer|patch|${kind}|${side}`, () => [
-        [box(0.025, 0.13, 0.12, s * 0.108, -0.12, 0), tactical ? C.grey : C.blue],
-        [box(0.02, 0.05, 0.06, s * 0.122, -0.12, 0), tactical ? C.white : C.gold]
-      ], detail, false);
-      paintedMesh(limbs[`${side}Elbow`], `officer|cuff|${kind}`, () => [
-        [cyl(0.079, 0.079, 0.07, 0, -0.27, 0), tactical ? C.black : C.navy]
-      ], detail, false);
+      // stemma sulla spalla e banda sui pantaloni
+      add(limbs[`${side}Arm`], `officer|patch|${kind}|${side}`, () => [
+        [box(0.012, 0.075, 0.065, s * 0.058, -0.095, 0), tactical ? C.grey : C.blue],
+        [box(0.012, 0.028, 0.032, s * 0.064, -0.095, 0), tactical ? C.white : C.gold]
+      ]);
       if (!tactical) {
-        paintedMesh(limbs[`${side}Leg`], `officer|stripeUp|${side}`, () => [
-          [box(0.018, 0.35, 0.05, s * 0.116, -0.18, 0), C.red]
-        ], detail, false);
-        paintedMesh(limbs[`${side}Knee`], `officer|stripeDown|${side}`, () => [
-          [box(0.018, 0.26, 0.045, s * 0.093, -0.13, 0), C.red]
-        ], detail, false);
+        add(limbs[`${side}Leg`], `officer|stripeUp|${side}`, () => [
+          [box(0.008, 0.4, 0.022, s * 0.078, -0.21, 0, 0, 0, s * 0.052), C.red]
+        ]);
+        add(limbs[`${side}Knee`], `officer|stripeDown|${side}`, () => [
+          [box(0.008, 0.35, 0.022, s * 0.057, -0.2, -0.004, 0, 0, s * 0.018), C.red]
+        ]);
       } else {
-        paintedMesh(limbs[`${side}Knee`], 'officer|kneepad', () => [
-          [box(0.15, 0.14, 0.06, 0, -0.02, 0.095), C.dark]
-        ], detail, false);
+        add(limbs[`${side}Knee`], 'officer|kneepad', () => [[box(0.085, 0.085, 0.035, 0, -0.005, 0.058), C.dark]]);
         limbs[`${side}Hand`].material = ActorKit.material(C.black); // guanti
       }
     });
+  }
+
+  // tactical: reparto speciale, schierato quando le stelle sono tante
+  function createOfficer(tactical = false) {
+    const group = new THREE.Group();
+    const look = officerLook(tactical);
+    Humans.build(group, look);
+    group.scale.setScalar(look.height);
+    dressOfficer(group, tactical);
 
     // l'arma segue la mano tesa in avanti
-    const weapon = paintedMesh(limbs.leftHand, `officer|weapon|${kind}`, () => weaponPieces(tactical), detail);
-    weapon.rotation.x = 0.58;
+    const limbs = group.userData.limbs;
+    const kind = tactical ? 'swat' : 'patrol';
+    const weapon = paintedMesh(limbs.leftHand, `officer|weapon|${kind}`, () => weaponPieces(tactical),
+      ActorKit.vertexMaterial(0.45, 0.35));
+    weapon.userData.weaponKey = tactical ? 'officerRifle' : 'officerPistol';
+    group.userData.weaponMesh = weapon;
+    limbs.leftArm.rotation.x = -0.28;
+    limbs.leftElbow.rotation.x = -0.95;
+    Humans.holdWeapon(weapon, limbs);
     return group;
   }
 
   // =====================================================================
-  // AGENTI A BORDO (mezzo busto fuso in un'unica geometria per posto)
+  // AGENTI A BORDO (busto fuso in poche geometrie per posto)
   // =====================================================================
-  const CREW_SCALE = 0.62;
-  const CREW_SKINS = [0xf1c08f, 0xd9a06b, 0xffd9b3];
+  const CREW_SCALE = 0.9;
+  const CREW = [
+    {sex: 'm', tone: 1, skin: SKIN_TONES[1], hair: 0x2e1d13, hairStyle: 'short', beard: 'stubble'},
+    {sex: 'f', tone: 3, skin: SKIN_TONES[3], hair: 0x15100d, hairStyle: 'bun', beard: 'none'},
+    {sex: 'm', tone: 5, skin: SKIN_TONES[5], hair: 0x15100d, hairStyle: 'buzz', beard: 'none'}
+  ];
 
-  function officerBustGeometry(tactical, seat) {
+  // il mezzo busto: tronco e braccia in un pezzo, testa e copricapo a parte
+  function officerBust(tactical, seat) {
     return shared(`bust|${tactical}|${seat}`, () => {
-      const C = COLORS;
-      const skin = CREW_SKINS[seat % CREW_SKINS.length];
-      const shirt = tactical ? C.dark : 0x9cc4ee;
-      const pieces = [
-        [torsoShell(1, 0.82, 1.45, [[0.82, 0], [0.97, 0.45], [1.08, 0.7], [1, 0.86], [0.55, 1]]), shirt],
-        [cyl(0.1, 0.11, 0.2, 0, 1.45, 0), skin],
-        [new THREE.SphereGeometry(0.28, 18, 14).translate(0, 1.65, 0), skin],
-        [box(0.11, 0.025, 0.02, 0, 1.545, 0.262), 0x7a3a34],
-        [ball(0.034, 0, 1.62, 0.28), skin]
-      ];
-      [-1, 1].forEach(s => {
-        pieces.push(
-          [ball(0.043, s * 0.095, 1.69, 0.255), 0xf7f5f0],
-          [ball(0.022, s * 0.095, 1.69, 0.292), 0x1d1410],
-          [box(0.09, 0.02, 0.02, s * 0.095, 1.75, 0.265), 0x33221a],
-          // braccia piegate verso il volante
-          [ball(0.12, s * 0.33, 1.34, 0), shirt],
-          [cyl(0.085, 0.095, 0.4, s * 0.37, 1.18, 0.13, -0.75), shirt],
-          [rodZ(0.07, 0.3, s * 0.34, 1.05, 0.38), shirt],
-          [ball(0.08, s * 0.33, 1.05, 0.54), tactical ? C.black : skin]
-        );
+      const look = officerLook(tactical, Object.assign({age: 'adult', build: 'average', eyes: 0x3b2314, face: seat,
+        freckles: false, glasses: false, sunglasses: false, watch: false}, CREW[seat % CREW.length]));
+      const group = new THREE.Group();
+      Humans.build(group, look);
+      dressOfficer(group, tactical);
+      const u = group.userData;
+      ['leftLeg', 'rightLeg'].forEach(k => group.remove(u.limbs[k]));
+      // braccia piegate verso il volante
+      [['leftArm', 'leftElbow'], ['rightArm', 'rightElbow']].forEach(([arm, elbow]) => {
+        u.limbs[arm].rotation.x = -0.5;
+        u.limbs[elbow].rotation.x = -1.0;
       });
-      return ActorKit.painted(pieces.concat(uniformPieces(tactical)
-        .filter(([geometry]) => { geometry.computeBoundingBox(); return geometry.boundingBox.min.y > 0.9; }),
-      headwearPieces(tactical)));
+      group.updateMatrixWorld(true);
+
+      const face = u.head.children[0];
+      const bake = (root, skip) => {
+        const pieces = [];
+        root.traverse(part => {
+          if (!part.isMesh || part === skip || !part.visible) return;
+          const geometry = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone();
+          if (!geometry.attributes.color) {
+            const c = part.material.color, n = geometry.attributes.position.count;
+            const colors = new Float32Array(n * 3);
+            for (let i = 0; i < n; i++) colors.set([c.r, c.g, c.b], i * 3);
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+          }
+          geometry.applyMatrix4(part.matrixWorld);
+          pieces.push([geometry]);
+        });
+        return Humans.fuse(pieces);
+      };
+      const faceGeometry = face.geometry.clone();
+      faceGeometry.applyMatrix4(face.matrixWorld);
+      const headGear = bake(u.head, face);
+      u.head.parent.remove(u.head);
+      return {body: bake(group), face: faceGeometry, faceMaterial: face.material, headGear};
     });
+  }
+
+  function createCrewMember(seat) {
+    const bust = officerBust(false, seat);
+    const member = new THREE.Group();
+    [[bust.body, uniformMaterial()], [bust.face, bust.faceMaterial], [bust.headGear, uniformMaterial()]]
+      .forEach(([geometry, material]) => {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.castShadow = true;
+        member.add(mesh);
+      });
+    member.userData.seat = seat;
+    return member;
   }
 
   // mostra a bordo "count" agenti; tactical = reparto speciale
   function setCrew(car, count, tactical) {
-    (car.userData.crew || []).forEach(mesh => {
-      mesh.visible = mesh.userData.seat < count;
-      if (mesh.visible) mesh.geometry = officerBustGeometry(tactical, mesh.userData.seat);
+    (car.userData.crew || []).forEach(member => {
+      const seat = member.userData.seat;
+      member.visible = seat < count;
+      if (!member.visible) return;
+      const bust = officerBust(tactical, seat);
+      const [body, face, headGear] = member.children;
+      body.geometry = bust.body;
+      face.geometry = bust.face;
+      face.material = bust.faceMaterial;
+      headGear.geometry = bust.headGear;
     });
   }
 
@@ -537,6 +606,8 @@ const PoliceModels = (() => {
     const paint = shared('heli|paint', () => new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.38, metalness: 0.3, side: THREE.DoubleSide
     }));
+    paint.envMap = vehicleEnv();
+    paint.envMapIntensity = 0.45;
     paintedMesh(helicopter, 'heli|body', helicopterBodyPieces, paint);
 
     const glass = shared('heli|glass', () => new THREE.MeshStandardMaterial({

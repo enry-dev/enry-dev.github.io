@@ -103,9 +103,6 @@ let paused = false;
 
 // entità
 let car, carSpeed = 0, carDriftVelocity = new THREE.Vector3();
-const PLAYER_BASE_MAX_SPEED = 24;
-const PLAYER_SUPERCAR_MAX_SPEED = 52;
-const PLAYER_TRUCK_MAX_SPEED = 15;
 let player;
 let mode = 'foot'; // 'foot' | 'car'
 
@@ -202,6 +199,8 @@ function playCoinPickupSound() { GameAudio.playCoinPickupSound(); }
 function playVehicleEnterSound() { GameAudio.playVehicleEnterSound(); }
 function playVehicleExitSound() { GameAudio.playVehicleExitSound(); }
 function playVehicleHorn(position, vehicleType, length) { GameAudio.playVehicleHorn(position, vehicleType, length); }
+function startVehicleHorn(position, vehicleType) { GameAudio.startVehicleHorn(position, vehicleType); }
+function stopVehicleHorn() { GameAudio.stopVehicleHorn(); }
 const vehicleAudioForward = new THREE.Vector3();
 function updateVehicleEngine() {
   const listenerPosition = camera ? camera.position : mode === 'car' ? car.position : player.position;
@@ -212,8 +211,10 @@ function updateVehicleEngine() {
     mode,
     car,
     carSpeed,
-    accelerating: !!keys['w'],
-    braking: !!keys['s'] || !!keys[' '],
+    accelerating: !!keys['w'] && (!Number.isFinite(car.userData.fuel) || car.userData.fuel > 0),
+    manualGear: gearbox.vehicle === car && gearbox.manual ? gearbox.gear : 0,
+    gearTopSpeed: gearbox.top,
+    braking: !!keys[' '],
     trafficVehicles: worldVehicles,
     listenerPosition,
     listenerForward

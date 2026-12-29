@@ -19,7 +19,7 @@ function handleKeyDown(e) {
   }
   if (k === 'c') {
     if (!e.repeat && running && !paused && mode === 'car' && !car.userData.isWrecked) {
-      playVehicleHorn(car.position, car.userData.vehicleType);
+      startVehicleHorn(car.position, car.userData.vehicleType);
       if (window.StarCityMultiplayer) window.StarCityMultiplayer.honk();
     }
     return;
@@ -33,7 +33,12 @@ function handleKeyDown(e) {
   }
 }
 
+function handleKeyUp(e) {
+  if (e.key.toLowerCase() === 'c') stopVehicleHorn();
+}
+
 function toggleVehicle() {
+  if (Ragdoll.busy()) return;
   if (mode === 'foot') {
     let occupied = null, occupiedDist = 5;
     for (const vehicle of worldVehicles) {
@@ -53,7 +58,7 @@ function toggleVehicle() {
     let blockedPoliceNearby = false;
     for (const v of worldVehicles) {
       if (v.userData.hasDriver) continue; // c'è ancora un autista: va ucciso prima
-      if (v.userData.isWrecked) continue;
+      if (v.userData.isWrecked || v.userData.coast) continue; // non si sale in corsa
       const d = dist2D(player.position, v.position);
       if (v.userData.isAbandonedPolice &&
           (!v.userData.policeSixStarEligible || state.wanted < MAX_STARS)) {
@@ -63,6 +68,10 @@ function toggleVehicle() {
       if (d < nearestDist) {nearest = v; nearestDist = d;}
     }
     if (nearest) {
+      if (nearest.userData.corpse?.parent) {
+        Ragdoll.extract(nearest, toggleVehicle);
+        return;
+      }
       const side = getNearSide(nearest, player.position);
       openDoors(nearest, side);
       setTimeout(() => closeDoors(nearest), 500);
@@ -91,6 +100,12 @@ function toggleVehicle() {
       }
     }
   } else {
+    const speedKmh = getDisplayedSpeedKmh(carSpeed);
+    const driftSpeedKmh = getDisplayedSpeedKmh(carDriftVelocity.length());
+    if (speedKmh > 5 || driftSpeedKmh > 5) {
+      showToast('Fermati prima di scendere dall\'auto');
+      return;
+    }
     const side = getNearSide(car, player.position.clone());
     openDoors(car, 'both');
     setTimeout(() => closeDoors(car), 500);
@@ -128,7 +143,8 @@ function forceCivilianExit(vehicle) {
 
 // fa scendere il giocatore in un punto libero, mai dentro un muro
 function placePlayerBesideVehicle(vehicle, distance) {
-  const offsets = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]];
+  const left = [Math.cos(vehicle.rotation.y), -Math.sin(vehicle.rotation.y)]; // lato guida
+  const offsets = [left, [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]];
   for (const reach of [distance, distance + 1.5, distance + 3.5]) {
     for (const [x, z] of offsets) {
       const px = vehicle.position.x + x * reach, pz = vehicle.position.z + z * reach;
@@ -217,10 +233,13 @@ function fireWeapon() {
     // linea tracer visiva (parte visivamente dall'arma del personaggio/auto)
     const muzzle = getWeaponMuzzlePosition();
     const points = [muzzle, origin.clone().add(dir.clone().multiplyScalar(weapon.range))];
-    const geo = new THREE.BufferGeometry().setFromPoints(points);
+    
     const material = fireWeapon.tracerMaterial ||
       (fireWeapon.tracerMaterial = new THREE.LineBasicMaterial({color: 0xffff66}));
-    const line = new THREE.Line(geo, material);
+    const pool = fireWeapon.pool || (fireWeapon.pool = []);
+    const line = pool.pop() || new THREE.Line(new THREE.BufferGeometry(), material);
+    line.geometry.setFromPoints(points);
+    line.frustumCulled = false;
     scene.add(line);
     bullets.push({mesh: line, life: 0.08});
 
@@ -360,7 +379,8 @@ function createExplosionEffect(position) {
     new THREE.MeshBasicMaterial({color: 0xff6a24, transparent: true, opacity: 0.8, wireframe: true})
   );
   // il lampo di luce solo in qualità alta: aggiungere una luce causa uno scatto
-  const light = getGraphicsSettings().effectLights ? new THREE.PointLight(0xff5a22, 3.5, 16) : null;
+  Perf.flash(position, 0xff5a22, 3.5, 16, 0.7);
+  const light = null;
   group.add(sphere);
   if (light) group.add(light);
   group.position.copy(position);
@@ -407,6 +427,7 @@ function destroyStructureAt(position, radius) {
   if (!closest) return;
   closest.destroyed = true;
   closest.meshes.forEach(mesh => scene.remove(mesh));
+  if (closest.colliders) ShopInteriors.destroy(closest.colliders);
   const index = buildingsAABB.indexOf(closest.bounds);
   if (index >= 0) buildingsAABB.splice(index, 1);
 
@@ -476,8 +497,8 @@ function explodeDynamite(position) {
 
   for (let i = pedestrians.length - 1; i >= 0; i--) {
     if (dist2D(position, pedestrians[i].mesh.position) > explosionRadius) continue;
-    spawnDeathAnimation(pedestrians[i].mesh);
-    scene.remove(pedestrians[i].mesh);
+    const away = pedestrians[i].mesh.position;
+    Ragdoll.spawn(pedestrians[i].mesh, (away.x - position.x) * 4, (away.z - position.z) * 4);
     pedestrians.splice(i, 1);
   }
 
@@ -543,8 +564,7 @@ function tryHit(origin, dir, weapon) {
     const ped = pedestrians[i];
     const targetPos = ped.mesh.position.clone(); targetPos.y += 0.95;
     if (hitTest(origin, dir, targetPos, 0.62, maxRange)) {
-      spawnDeathAnimation(ped.mesh);
-      scene.remove(ped.mesh);
+      Ragdoll.shot(ped.mesh, dir.x, dir.z);
       pedestrians.splice(i, 1);
       addWanted(weapon.pedWanted);
       playKillSound();
@@ -559,13 +579,12 @@ function tryHit(origin, dir, weapon) {
     v.userData.driverMesh.getWorldPosition(worldPos);
     worldPos.y += 1.2;
     if (hitTest(origin, dir, worldPos, 0.7, maxRange)) {
-      spawnDeathAnimation(v.userData.driverMesh);
-      if (v.userData.driverMesh.parent) v.userData.driverMesh.parent.remove(v.userData.driverMesh);
+      Ragdoll.shotDriver(v, v.userData.driverMesh);
       v.userData.hasDriver = false;
       v.userData.driverMesh = null;
       addWanted(weapon.pedWanted);
       playKillSound();
-      showToast('Autista eliminato: l\'auto è tua!');
+      showToast('Autista eliminato!');
       return;
     }
   }

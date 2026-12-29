@@ -5,13 +5,11 @@ function dist2D(a, b) {
 }
 
 function collidesBuilding(x, z, margin) {
-  for (const b of buildingsAABB) {
-    const closestX = Math.max(b.minX, Math.min(x, b.maxX));
-    const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
-    const dx = x - closestX, dz = z - closestZ;
-    if (dx * dx + dz * dz < margin * margin) return true;
-  }
-  return false;
+  return Perf.someBuilding(x, z, margin, b => {
+    const dx = x - Math.max(b.minX, Math.min(x, b.maxX));
+    const dz = z - Math.max(b.minZ, Math.min(z, b.maxZ));
+    return dx * dx + dz * dz < margin * margin;
+  });
 }
 
 function vehicleOverlapsBuilding(vehicle, building, x, z) {
@@ -37,7 +35,9 @@ function vehicleOverlapsBuilding(vehicle, building, x, z) {
 }
 
 function collidesBuildingForVehicle(vehicle, x, z) {
-  return buildingsAABB.some(building => vehicleOverlapsBuilding(vehicle, building, x, z));
+  const {halfWidth, halfLength} = getVehicleCollisionSize(vehicle);
+  const c = getVehicleCollisionCenter(vehicle, x, z);
+  return Perf.someBuilding(c.x, c.z, halfWidth + halfLength, b => vehicleOverlapsBuilding(vehicle, b, x, z));
 }
 
 function vehiclePositionIsOccupied(vehicle, x, z) {
@@ -129,32 +129,26 @@ function slideMove(px, pz, dx, dz, margin, vehicle = null) {
 }
 
 // ---------------------------------------------------------------------
-// RALLENTAMENTO DA SCONTRO — il 20% degli urti danneggia il veicolo e riduce
-// del 10% sia la velocità attuale che quella massima, in modo cumulativo.
+// DANNI DA SCONTRO: proporzionali alla velocità d'impatto (vedi damage.js)
 // ---------------------------------------------------------------------
-const MIN_SPEED_MULT = 0.15; // non scende mai sotto il 15% della velocità originale
-const VEHICLE_DAMAGE_CHANCE = 0.2;
 const VEHICLE_CRASH_SOUND_COOLDOWN = 0.45;
 let lastVehicleCrashSound = -Infinity;
 const collisionBodies = [];
 
 // Registra un singolo evento d'urto. Il cooldown vale anche se l'urto non
 // danneggia il veicolo, evitando più tentativi nello stesso impatto prolungato.
-function registerVehicleCollision(v) {
+function registerVehicleCollision(v, impactSpeed, dirX, dirZ) {
   if (!v || !v.userData) return false;
   if (v.userData.isWrecked) return false;
   if (v.userData.collisionCooldown > 0) return false;
+  if (!Damage.collide(v, impactSpeed, dirX, dirZ)) return false;
   v.userData.collisionCooldown = 0.8;
-  // il telaio rinforzato dell'officina riduce la probabilità di danno
-  if (Math.random() >= VEHICLE_DAMAGE_CHANCE * (v.userData.damageChanceMult || 1)) return false;
-  v.userData.speedMult = Math.max(MIN_SPEED_MULT, v.userData.speedMult * 0.9);
-  if (v.userData.speedMult <= 0.25) breakVehicle(v);
   return true;
 }
 
-function registerBuildingImpact(vehicle, impactSpeed) {
+function registerBuildingImpact(vehicle, impactSpeed, dirX, dirZ) {
   if (!vehicle || impactSpeed <= 1.2) return false;
-  const hit = registerVehicleCollision(vehicle);
+  const hit = registerVehicleCollision(vehicle, impactSpeed, dirX, dirZ);
   if (hit && vehicle === car && mode === 'car') {
     carSpeed *= 0.9;
     showToast('Impatto: integrita auto ridotta');
@@ -188,9 +182,10 @@ function getVehicleCollisionSize(vehicle) {
     };
   }
   if (vehicle.userData.vehicleType === 'closedTruck') {
-    return {halfWidth: 1.7, halfLength: 4.8, centerOffset: {x: 0, z: -2.4}};
+    return {halfWidth: 1.7, halfLength: 5.35, centerOffset: {x: 0, z: -3.5}};  // da z=-8.85 (paraurti posteriore) a z=1.85
   }
-  return {halfWidth: VEHICLE_HALF_WIDTH, halfLength: VEHICLE_HALF_LENGTH, centerOffset: {x: 0, z: 0}};
+  const k = vehicle.userData.vehicleType === 'suv' ? 0.92 : 1;
+  return {halfWidth: VEHICLE_HALF_WIDTH * k, halfLength: VEHICLE_HALF_LENGTH * k, centerOffset: {x: 0, z: 0}};
 }
 
 function getVehicleCollisionCenter(vehicle, x = vehicle.position.x, z = vehicle.position.z) {
@@ -213,6 +208,42 @@ function vehicleOverlapsCircle(vehicle, x, z, radius) {
   const nearestForward = Math.max(-halfLength, Math.min(forward, halfLength));
   const sideGap = side - nearestSide, forwardGap = forward - nearestForward;
   return sideGap * sideGap + forwardGap * forwardGap < radius * radius;
+}
+
+// I veicoli sono solidi per tutti i personaggi a piedi: chi finisce dentro
+// la sagoma viene spostato fuori dal lato più vicino. Il margine resta sotto
+// 0.45 così gli investimenti continuano a essere rilevati.
+const CHARACTER_RADIUS = 0.35;
+
+function pushOutOfVehicle(vehicle, pos) {
+  if (pos.y > (vehicle.userData.isTruck ? 3.5 : 1.6)) return false;   // ci sta volando/saltando sopra
+  if (!vehicleOverlapsCircle(vehicle, pos.x, pos.z, CHARACTER_RADIUS)) return false;
+  const {halfWidth, halfLength} = getVehicleCollisionSize(vehicle);
+  const c = getVehicleCollisionCenter(vehicle), axes = getVehicleAxes(vehicle);
+  const dx = pos.x - c.x, dz = pos.z - c.z;
+  let side = dx * axes.side.x + dz * axes.side.z;
+  let ahead = dx * axes.forward.x + dz * axes.forward.z;
+  const w = halfWidth + CHARACTER_RADIUS, l = halfLength + CHARACTER_RADIUS;
+  if (w - Math.abs(side) < l - Math.abs(ahead)) side = (side < 0 ? -w : w);
+  else ahead = (ahead < 0 ? -l : l);
+  const x = c.x + side * axes.side.x + ahead * axes.forward.x;
+  const z = c.z + side * axes.side.z + ahead * axes.forward.z;
+  if (collidesBuilding(x, z, 0.1)) return false;                       // mai dentro un muro
+  pos.x = x; pos.z = z;
+  return true;
+}
+
+function separateCharactersFromVehicles() {
+  const vehicles = [...worldVehicles, ...policeCars.map(unit => unit.mesh)];
+  const free = mode === 'foot' && !Crash.isBusy() && !Ragdoll.busy();
+  vehicles.forEach(v => {
+    if (free && !v.userData.runningOver) pushOutOfVehicle(v, player.position);
+    pedestrians.forEach(p => {
+      if (p.mesh.userData.dyingAt || p.mesh.userData.knockdownStartedAt !== undefined) return;
+      if (pushOutOfVehicle(v, p.mesh.position)) {p.dir += Math.PI; p.timer = 1.5;}
+    });
+    policeCars.forEach(unit => unit.officers.forEach(o => pushOutOfVehicle(v, o.mesh.position)));
+  });
 }
 
 function projectVehicle(vehicle, axis) {
@@ -261,6 +292,8 @@ function getVehicleVelocity(v) {
     }
     return {x: 0, z: 0};
   }
+  const c = v.userData.coast;
+  if (c) return {x: c.dx * c.speed, z: c.dz * c.speed};
   if (v.userData.hasDriver && v.userData.waypoint) {
     const s = v.userData.driveSpeed * vehicleSpeedMult(v);
     return {x: Math.sin(v.rotation.y) * s, z: Math.cos(v.rotation.y) * s};
@@ -303,7 +336,7 @@ function resolveVehicleCollisions(dt) {
       const b = bodies[j];
       const isPolicePair = policeMeshes.has(a) || policeMeshes.has(b);
       const isDrivenPair = a.userData.hasDriver && b.userData.hasDriver;
-      if (!(a === car || b === car || isPolicePair || isDrivenPair)) continue;
+      if (!(a === car || b === car || isPolicePair || isDrivenPair || a.userData.coast || b.userData.coast)) continue;
       if ((a === car || b === car) && car.position.y > 2.5) continue;
       const collision = getVehicleOverlap(a, b);
       if (!collision) continue;
@@ -326,6 +359,10 @@ function resolveVehicleCollisions(dt) {
       const impactSpeed = Math.abs(closingSpeed);
 
       if (impactSpeed > 1.2) {
+        // il guidatore è proiettato nella direzione del moto relativo
+        if (a === car) Crash.impact(car, velA.x - velB.x, velA.z - velB.z);
+        else if (b === car) Crash.impact(car, velB.x - velA.x, velB.z - velA.z);
+
         const struckVehicle = closingSpeed >= 0 ? b : a;
         if (impactSpeed > 3.5 && worldVehicles.includes(struckVehicle) &&
             struckVehicle.userData.hasDriver && struckVehicle.userData.driverMesh !== player &&
@@ -346,8 +383,8 @@ function resolveVehicleCollisions(dt) {
 
         // ogni scontro fra 2 veicoli: -10% alla velocità attuale e -10%
         // (permanente e cumulativo) alla loro velocità massima
-        const aHit = registerVehicleCollision(a);
-        const bHit = registerVehicleCollision(b);
+        const aHit = registerVehicleCollision(a, impactSpeed * Math.min(1.6, 2 * massB / totalMass), nx, nz);
+        const bHit = registerVehicleCollision(b, impactSpeed * Math.min(1.6, 2 * massA / totalMass), -nx, -nz);
         if (aHit && a === car && mode === 'car') carSpeed *= 0.9;
         if (bHit && b === car && mode === 'car') carSpeed *= 0.9;
 

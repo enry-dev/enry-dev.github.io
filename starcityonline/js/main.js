@@ -42,16 +42,130 @@ function disposeObjectResources(object, disposeGeometry = true) {
   });
 }
 
-function getVehicleDisplaySpeedFactor(vehicleType) {
-  if (vehicleType === 'supercar') return 280 / 52;
-  if (vehicleType === 'closedTruck' || vehicleType === 'truck' || vehicleType === 'quad') return 80 / 15;
-  if (vehicleType === 'police') return 120 / 22;
-  return 130 / 24;
+// --- VELOCITÀ DEI VEICOLI ---
+// 1 unità di gioco = 1 metro: le velocità interne sono in m/s e a schermo si
+// convertono in KM/H sempre allo stesso modo, per tutti i veicoli.
+const KMH_PER_UNIT = 3.6;
+
+// top: velocità massima di serie (KM/H) · accel: spinta da fermo (m/s^2)
+// brake: decelerazione in frenata (m/s^2)
+// grip: tenuta in curva (m/s^2), più è alto più si sterza in velocità
+const VEHICLE_SPECS = {
+  standard:    {top: 130, accel: 6,   brake: 10, gears: 5, grip: 30},
+  hatch:       {top: 145, accel: 5.8, brake: 10, gears: 5, grip: 32},
+  suv:         {top: 160, accel: 5.5, brake: 9, gears: 5, grip: 26},
+  supercar:    {top: 290, accel: 11,  brake: 13, gears: 6, grip: 38},
+  police:      {top: 200, accel: 8,   brake: 11, gears: 5, grip: 34},
+  closedTruck: {top: 90,  accel: 3,   brake: 7, gears: 6, grip: 20},
+  quad:        {top: 95,  accel: 5,   brake: 8, gears: 4, grip: 28},
+  scooter:     {top: 100, accel: 4,   brake: 8, gears: 1, grip: 30},
+  naked:       {top: 180, accel: 9,   brake: 10, gears: 6, grip: 34},
+  cruiser:     {top: 110, accel: 7,   brake: 9, gears: 5, grip: 28},
+  supermoto:   {top: 290, accel: 11,  brake: 11, gears: 5, grip: 36}
+};
+
+function getVehicleSpec(vehicle) {
+  const u = (vehicle && vehicle.userData) || {};
+  if (u.isTruck) return VEHICLE_SPECS.closedTruck;
+  if (u.isPolice) return VEHICLE_SPECS.police;
+  return VEHICLE_SPECS[u.vehicleType] || VEHICLE_SPECS.standard;
 }
 
-function getDisplayedSpeedKmh(speedValue, vehicleType) {
-  const v = Math.abs(speedValue);
-  return Math.round(v * getVehicleDisplaySpeedFactor(vehicleType));
+function getDisplayedSpeedKmh(speedValue) {
+  return Math.round(Math.abs(speedValue) * KMH_PER_UNIT);
+}
+
+// --- CAMBIO ---
+// FRECCIA SU/GIÙ: cambio manuale. N: torna automatico. Scendendo dal veicolo
+// il cambio torna automatico. Lo scooter ha il variatore (nessuna marcia).
+const gearbox = {vehicle: null, manual: false, gear: 1, autoGear: 1, top: 0};
+
+// velocità massima (unità di gioco) raggiungibile con la marcia g
+function getGearTopSpeed(g, gears, maxSpeed) {
+  return maxSpeed * Math.pow(g / gears, 0.9);
+}
+
+function resetGearbox(vehicle) {
+  Object.assign(gearbox, {vehicle, manual: false, gear: 1, autoGear: 1, top: 0});
+}
+
+function shiftGear(step) {
+  if (mode !== 'car' || !car || car.userData.isWrecked) return;
+  if (gearbox.vehicle !== car) resetGearbox(car);
+  const gears = getVehicleSpec(car).gears;
+  if (gears === 1) {
+    showToast('Questo veicolo ha il cambio automatico');
+    return;
+  }
+  const current = gearbox.manual ? gearbox.gear : gearbox.autoGear;
+  if (!gearbox.manual) showToast('Cambio manuale (N per tornare automatico)');
+  gearbox.manual = true;
+  gearbox.gear = Math.max(1, Math.min(gears, current + step));
+}
+
+function setAutomaticGearbox() {
+  if (mode !== 'car' || !gearbox.manual) return;
+  gearbox.manual = false;
+  showToast('Cambio automatico');
+}
+
+function getGearLabel() {
+  if (carSpeed < -0.3) return 'R';
+  if (getVehicleSpec(car).gears === 1) return 'AUTO';
+  return gearbox.manual ? `M${gearbox.gear}` : `A${gearbox.autoGear}`;
+}
+
+function updateGearIndicator() {
+  const indicator = document.getElementById('speed-gear');
+  indicator.textContent = getGearLabel();
+  indicator.classList.toggle('is-manual', gearbox.manual);
+  // manuale: segnala quando conviene salire di marcia
+  indicator.classList.toggle('is-shift-up', gearbox.manual && gearbox.gear < getVehicleSpec(car).gears &&
+    carSpeed >= gearbox.top * 0.95);
+}
+
+// --- TACHIMETRO ---
+// Quadrante a 270 gradi: la scala si adatta alla velocità massima del veicolo,
+// la zona rossa inizia oltre quella velocità (es. durante il nitro).
+let speedoCapKmh = 0;
+let speedoDialMax = 1;
+
+function buildSpeedometerScale(capKmh) {
+  // primo passo "tondo" che dà al massimo 8 intervalli numerati
+  const step = [10, 20, 40, 50, 100, 200].find(s => Math.ceil(capKmh * 1.12 / s) <= 8) || 250;
+  speedoCapKmh = capKmh;
+  speedoDialMax = Math.ceil(capKmh * 1.12 / step) * step;
+
+  const point = (value, radius) => {
+    const angle = (-135 + 270 * value / speedoDialMax) * Math.PI / 180;
+    return [(80 + radius * Math.sin(angle)).toFixed(2), (80 - radius * Math.cos(angle)).toFixed(2)];
+  };
+  let markup = '';
+  for (let i = 0; i * step / 2 <= speedoDialMax; i++) {
+    const value = i * step / 2;
+    const major = i % 2 === 0;
+    const [x1, y1] = point(value, major ? 58 : 61);
+    const [x2, y2] = point(value, 64);
+    const classes = (major ? 'major' : '') + (value > capKmh ? ' red' : '');
+    markup += `<line class="${classes}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+    if (major) {
+      const [tx, ty] = point(value, 48);
+      markup += `<text x="${tx}" y="${ty}">${value}</text>`;
+    }
+  }
+  document.getElementById('speedo-scale').innerHTML = markup;
+
+  const redStart = capKmh / speedoDialMax * 100;
+  document.getElementById('speedo-redzone').style.strokeDasharray = `0 ${redStart} ${100 - redStart} 100`;
+}
+
+function updateSpeedometer(speedKmh, capKmh) {
+  const cap = Math.max(1, capKmh || speedoCapKmh || 130);
+  if (cap !== speedoCapKmh) buildSpeedometerScale(cap);
+  const pct = Math.min(1, speedKmh / speedoDialMax);
+  document.getElementById('speedo-needle').style.transform = `rotate(${-135 + 270 * pct}deg)`;
+  document.getElementById('speedo-progress').style.strokeDasharray = `${pct * 100} 100`;
+  document.getElementById('speed-val').textContent = speedKmh;
 }
 
 function getVehicleDisplayMaxKmh(vehicle) {
@@ -61,14 +175,10 @@ function getVehicleDisplayMaxKmh(vehicle) {
 }
 
 function getVehicleStockMaxKmh(vehicle) {
-  if (!vehicle || !vehicle.userData) return 130;
+  if (!vehicle || !vehicle.userData) return VEHICLE_SPECS.standard.top;
+  // impostata con il comando /vehicle velocity
   if (Number.isFinite(vehicle.userData.commandMaxKmh)) return vehicle.userData.commandMaxKmh;
-  if (vehicle.userData.isBike) return Math.round(130 * (vehicle.userData.topSpeedMult || 1));
-  const vehicleType = vehicle.userData.vehicleType || 'standard';
-  if (vehicleType === 'supercar') return 280;
-  if (vehicleType === 'closedTruck' || vehicle.userData.isTruck) return 80;
-  if (vehicle.userData.isPolice) return 120;
-  return 130;
+  return getVehicleSpec(vehicle).top;
 }
 
 // --- FIX LAG FARI NOTTURNI ---
@@ -80,11 +190,102 @@ let lastActiveHeadlights = null;
 let headlightUpdateTimer = 0;
 const HEADLIGHT_UPDATE_INTERVAL = 0.15; // ricalcola ~6-7 volte al secondo invece di 60
 
+// --- DERAPATA ---
+// L'angolo di deriva (tra muso e direzione di marcia) è una molla smorzata:
+// il posteriore parte con un po' di peso, e rilasciando "scodinzola".
+// carSpeed resta la velocità complessiva, carDriftVelocity ne ruota la direzione.
+const drift = {car: null, angle: 0, speed: 0};
+const REVERSE_MAX_ENTRY = 1.5; // velocità (m/s) sotto la quale S innesta la retromarcia
+
+function updateDrift(dt, steer, isFlying, grip) {
+  if (drift.car !== car || isFlying || car.position.y > 1.5) {
+    Object.assign(drift, {car, angle: 0, speed: 0});
+    carDriftVelocity.set(0, 0, 0);
+    if (isFlying || car.position.y > 1.5) return;
+  }
+  const isBike = car.userData.isBike;
+  const maxAngle = (isBike ? 0.34 : 0.78) / Math.max(0.85, Math.min(1.35, grip));
+  const fast = Math.max(0, Math.min(1, (carSpeed - 4) / 10));
+  const sliding = fast > 0 && keys['shift']; // il drift è solo con SHIFT
+
+  let target = 0;
+  if (sliding) {
+    // sterzo = angolo (il verso opposto fa il pendolo); solo gas = si mantiene
+    if (steer !== 0) target = -steer * maxAngle * fast;
+    else if (keys['w']) target = drift.angle * 0.85;
+  }
+  const stiffness = sliding ? 16 : 24;
+  const damping = sliding ? 6 : 5.2;
+  const before = drift.angle;
+  // passi piccoli: la molla resta stabile anche con pochi fps
+  const n = Math.max(1, Math.ceil(dt / 0.016));
+  for (let i = 0; i < n; i++) {
+    drift.speed += ((target - drift.angle) * stiffness - drift.speed * damping) * dt / n;
+    drift.angle += drift.speed * dt / n;
+  }
+  // il muso ruota dentro la curva mentre il posteriore allarga
+  if (carSpeed > 4) car.rotation.y -= (drift.angle - before) * 0.55;
+  // le gomme di traverso frenano
+  carSpeed -= Math.sign(carSpeed) * Math.min(Math.abs(carSpeed), Math.abs(Math.sin(drift.angle)) * (keys['w'] ? 2 : 5) * dt);
+
+  const v = Math.max(0, carSpeed);
+  const forward = v * (Math.cos(drift.angle) - 1);
+  const side = v * Math.sin(drift.angle);
+  const sin = Math.sin(car.rotation.y), cos = Math.cos(car.rotation.y);
+  carDriftVelocity.set(sin * forward + cos * side, 0, cos * forward - sin * side);
+
+  // controsterzo visibile sulle ruote davanti
+  if (!isBike) {
+    (car.userData.frontWheelPivots || []).forEach(pivot => {
+      const wheelAngle = Math.max(-0.6, Math.min(0.6, drift.angle * 0.8 + steer * 0.3));
+      pivot.rotation.y += (wheelAngle - pivot.rotation.y) * Math.min(1, dt * 14);
+    });
+  }
+}
+
+// --- SEGNI DI GOMMA ---
+const SKID_POOL = LOW_PERF_MOBILE ? 250 : 900;
+let skidMesh = null, skidIndex = 0;
+const skidDummy = new THREE.Object3D();
+
+function addSkidMark(wheel, position) {
+  const now = clock.elapsedTime, last = wheel.userData.skid;
+  if (last && now - last.time < 0.15) {
+    const dx = position.x - last.x, dz = position.z - last.z, length = Math.hypot(dx, dz);
+    if (length < 0.25) { last.time = now; return; }
+    if (length < 4) {
+      if (!skidMesh) {
+        const geometry = new THREE.PlaneGeometry(0.26, 1);
+        geometry.rotateX(-Math.PI / 2);
+        skidMesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial({
+          color: 0x08080a, transparent: true, opacity: 0.55, depthWrite: false,
+          polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+        }), SKID_POOL);
+        skidMesh.frustumCulled = false;
+        skidMesh.count = 0;
+        scene.add(skidMesh);
+      }
+      skidDummy.position.set((position.x + last.x) / 2, 0.07, (position.z + last.z) / 2);
+      skidDummy.rotation.y = Math.atan2(dx, dz);
+      skidDummy.scale.set(1, 1, length + 0.08);
+      skidDummy.updateMatrix();
+      skidMesh.setMatrixAt(skidIndex, skidDummy.matrix);
+      skidIndex = (skidIndex + 1) % SKID_POOL;
+      skidMesh.count = Math.min(SKID_POOL, skidMesh.count + 1);
+      skidMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+  wheel.userData.skid = {x: position.x, z: position.z, time: now};
+}
+
 function updateCar(dt) {
   currentDriftIntensity = 0;
   playerJumpVelocity = 0;
   spaceJumpKeyDown = !!keys[' '];
-  const defaultAccel = 14, defaultReverseMax = -12, friction = 0.98, baseBrakeForce = 22, turnRate = 1.9;
+  const turnRate = 2.1;      // sterzata massima a bassa velocità (rad/s)
+  const minYawRate = 0.6;    // risposta minima garantita anche a tutta velocità
+  const reverseTopSpeed = 30 / KMH_PER_UNIT;
+  const reverseAccel = 4;
 
   if (collidesBuildingForVehicle(car, car.position.x, car.position.z)) {
     recoverVehicleFromBuilding(car);
@@ -98,85 +299,116 @@ function updateCar(dt) {
   }
 
   const vehicleType = car.userData.vehicleType || 'standard';
-  const isTruck = vehicleType === 'closedTruck' || car.userData.isTruck;
-  const isSupercar = vehicleType === 'supercar';
-  const bikeTopSpeedMult = car.userData.isBike ? car.userData.topSpeedMult || 1 : 1;
-
-  const accelBase = isTruck ? 18 : isSupercar ? 42 : defaultAccel;
-  const reverseBase = isTruck ? -12 : isSupercar ? -28 : defaultReverseMax;
-  const maxBaseSpeed = (isTruck ? PLAYER_TRUCK_MAX_SPEED : isSupercar ? PLAYER_SUPERCAR_MAX_SPEED : PLAYER_BASE_MAX_SPEED) * bikeTopSpeedMult;
+  const spec = getVehicleSpec(car);
 
   // più la carrozzeria è ammaccata, più il motore rende poco: accelerazione,
   // velocità massima e retromarcia scendono tutte in base al danno accumulato
   const dmgFactor = vehicleSpeedMult(car);
   const perf = Workshop.getPerformance(car); // modifiche comprate in officina
-  const accel = accelBase * dmgFactor * perf.accel;
-  const maxSpeed = (Number.isFinite(car.userData.commandMaxKmh)
-    ? car.userData.commandMaxKmh / getVehicleDisplaySpeedFactor(vehicleType)
-    : maxBaseSpeed) * dmgFactor * perf.speed;
-  const reverseMax = reverseBase * dmgFactor;
-  const brakeForce = baseBrakeForce * perf.brake;
+  const accel = spec.accel * dmgFactor * perf.accel;
+  const maxSpeed = getVehicleStockMaxKmh(car) / KMH_PER_UNIT * dmgFactor * perf.speed;
+  const reverseMax = -reverseTopSpeed * dmgFactor;
+  const brakeForce = spec.brake * perf.brake;
   car.userData.maxSpeedNow = maxSpeed; // usata dall'officina: l'impennata richiede la velocità massima
 
-  if (keys['w']) carSpeed += accel * touchMoveIntensity * dt;
-  else if (keys['s']) carSpeed -= brakeForce * touchMoveIntensity * dt;
-  else carSpeed *= Math.pow(friction, dt * 60);
+  const hasFuel = car.userData.fuel > 0;
+  const slowDown = amount => {
+    carSpeed = Math.sign(carSpeed) * Math.max(0, Math.abs(carSpeed) - amount);
+  };
+  // la spinta cala avvicinandosi alla velocità massima (resistenza dell'aria)
+  const pull = Math.max(0.12, 1 - Math.pow(Math.min(1, Math.max(0, carSpeed) / maxSpeed), 4));
+
+  if (gearbox.vehicle !== car) resetGearbox(car);
+  const gears = spec.gears;
+  while (gearbox.autoGear < gears && carSpeed > getGearTopSpeed(gearbox.autoGear, gears, maxSpeed) * 0.96) gearbox.autoGear++;
+  while (gearbox.autoGear > 1 && carSpeed < getGearTopSpeed(gearbox.autoGear - 1, gears, maxSpeed) * 0.78) gearbox.autoGear--;
+
+  let gearPull = 1;
+  let gearTop = maxSpeed;
+  if (gearbox.manual) {
+    gearTop = getGearTopSpeed(gearbox.gear, gears, maxSpeed);
+    // le marce basse spingono di più, quelle alte di meno
+    gearPull = 1.35 - 0.6 * (gearbox.gear - 1) / (gears - 1);
+    // marcia troppo alta per la velocità: il motore "affoga"
+    if (gearbox.gear > 1 && carSpeed < getGearTopSpeed(gearbox.gear - 1, gears, maxSpeed) * 0.5) gearPull *= 0.35;
+  }
+  gearbox.top = gearTop;
+
+  if (keys['w'] && hasFuel) {
+    if (carSpeed < 0) slowDown(brakeForce * touchMoveIntensity * dt);
+    else if (carSpeed < gearTop) carSpeed = Math.min(gearTop, carSpeed + accel * pull * gearPull * touchMoveIntensity * dt);
+  } else if (keys['s'] && !keys[' '] && carSpeed > REVERSE_MAX_ENTRY) {
+    // S frena l'avanzamento; una volta quasi fermo innesta la retromarcia
+    slowDown(brakeForce * touchMoveIntensity * dt);
+  } else if (keys['s'] && !keys[' '] && carSpeed <= REVERSE_MAX_ENTRY && hasFuel) {
+    // retromarcia: parte solo quando l'avanzamento si è fermato
+    carSpeed -= reverseAccel * dmgFactor * touchMoveIntensity * dt;
+  } else {
+    // gas rilasciato: attrito di rotolamento + aria, il veicolo scorre
+    slowDown((0.9 + 0.0006 * carSpeed * carSpeed) * dt);
+  }
 
   const isFlying = car.userData.flyEnabled === true;
   if (isFlying) {
     if (keys[' ']) car.position.y = Math.min(100, car.position.y + 12 * dt);
     else if (keys['shift']) car.position.y = Math.max(0, car.position.y - 12 * dt);
   } else if (keys[' ']) {
-    carSpeed *= Math.pow(0.9, dt * 60 * perf.brake);
+    // SPAZIO è l'unico freno, in marcia avanti e in retromarcia
+    slowDown(brakeForce * dt);
   }
+  // scalata ad alta velocità: freno motore fino al limite della marcia
+  if (gearbox.manual && carSpeed > gearTop) carSpeed = Math.max(gearTop, carSpeed - 7 * dt);
+
   setVehicleBrakeLights(
     car,
-    (keys['s'] && !keys['w']) || (!isFlying && keys[' '])
+    !isFlying && !!keys[' ']
   );
 
   // dopo il nitro la velocità in eccesso cala gradualmente invece di tagliarsi di colpo
-  if (perf.coast && carSpeed > maxSpeed) carSpeed = Math.max(maxSpeed, carSpeed - (22 + accel) * dt);
+  if (perf.coast && carSpeed > maxSpeed) carSpeed = Math.max(maxSpeed, carSpeed - 7 * dt);
   else carSpeed = Math.max(reverseMax, Math.min(maxSpeed, carSpeed));
 
   const speedFactor = Math.min(1, Math.abs(carSpeed) / 8);
-  if (keys['a']) car.rotation.y += turnRate * perf.turn * dt * speedFactor;
-  if (keys['d']) car.rotation.y -= turnRate * perf.turn * dt * speedFactor;
+  // più si va forte più la curva si allarga, senza mai "bloccare" lo sterzo;
+  // con SHIFT si forza la derapata
+  const gripLimit = spec.grip * perf.grip / Math.max(1, Math.abs(carSpeed));
+  const yawRate = Math.min(turnRate, Math.max(minYawRate, gripLimit) * (keys['shift'] ? 1.35 : 1)) *
+    perf.turn * speedFactor;
+  if (keys['a']) car.rotation.y += yawRate * dt;
+  if (keys['d']) car.rotation.y -= yawRate * dt;
 
   const steerInput = (keys['a'] ? 1 : 0) - (keys['d'] ? 1 : 0);
   if (car.userData.isBike && car.userData.chassis) {
     updateVehicleLean(car, dt, carSpeed, steerInput);
   }
-  if (isFlying) {
-    carDriftVelocity.set(0, 0, 0);
-  } else {
-    if (keys['shift'] && steerInput !== 0 && Math.abs(carSpeed) > 4) {
-      carSideScratch.set(Math.cos(car.rotation.y), 0, -Math.sin(car.rotation.y));
-      const lateralAcceleration = -carSpeed * turnRate * speedFactor * steerInput;
-      carDriftVelocity.addScaledVector(carSideScratch, lateralAcceleration * dt);
-    }
+  updateDrift(dt, steerInput, isFlying, perf.grip);
 
-    const tireGrip = (keys['shift'] ? 0.8 : 4.5) * perf.grip;
-    carDriftVelocity.multiplyScalar(Math.exp(-tireGrip * dt));
-    const maxDriftSpeed = 36;
-    if (carDriftVelocity.length() > maxDriftSpeed) {
-      carDriftVelocity.setLength(maxDriftSpeed);
+  carForwardScratch.set(Math.sin(car.rotation.y), 0, Math.cos(car.rotation.y));
+  const moveX = (carForwardScratch.x * carSpeed + carDriftVelocity.x) * dt;
+  const moveZ = (carForwardScratch.z * carSpeed + carDriftVelocity.z) * dt;
+  const steps = Math.max(1, Math.ceil(Math.hypot(moveX, moveZ)));
+  let blocked = false;
+  for (let i = 0; i < steps && !blocked; i++) {
+    const nx = car.position.x + moveX / steps;
+    const nz = car.position.z + moveZ / steps;
+    if (collidesBuildingForVehicle(car, nx, nz)) blocked = true;
+    else {
+      car.position.x = nx;
+      car.position.z = nz;
     }
   }
 
-  carForwardScratch.set(Math.sin(car.rotation.y), 0, Math.cos(car.rotation.y));
-  const nx = car.position.x + (carForwardScratch.x * carSpeed + carDriftVelocity.x) * dt;
-  const nz = car.position.z + (carForwardScratch.z * carSpeed + carDriftVelocity.z) * dt;
-
-  if (!collidesBuildingForVehicle(car, nx, nz)) {
-    car.position.x = nx;
-    car.position.z = nz;
-  } else {
+  if (blocked) {
     // Gli urti contro i palazzi usano lo stesso danno permanente degli scontri
     // fra veicoli: integrita e velocita massima scendono insieme.
     if (Math.abs(carSpeed) > 7) playCrashSound(Math.abs(carSpeed), car.position);
-    registerBuildingImpact(car, Math.abs(carSpeed));
+    Crash.impact(car, carForwardScratch.x * carSpeed + carDriftVelocity.x,
+      carForwardScratch.z * carSpeed + carDriftVelocity.z); // prima che il danno fermi l'auto
+    registerBuildingImpact(car, Math.abs(carSpeed), carForwardScratch.x * carSpeed + carDriftVelocity.x,
+      carForwardScratch.z * carSpeed + carDriftVelocity.z);
     carSpeed *= -0.3;
     carDriftVelocity.multiplyScalar(-0.3);
+    drift.angle = drift.speed = 0;
   }
 
   // limiti mappa
@@ -190,13 +422,14 @@ function updateCar(dt) {
   if (Math.abs(carSpeed) > 6 && car.position.y <= 2.5) {
     for (let i = pedestrians.length - 1; i >= 0; i--) {
       const pedestrian = pedestrians[i].mesh.position;
-      const hit = car.userData.isBike
-        ? vehicleOverlapsCircle(car, pedestrian.x, pedestrian.z, 0.45)
-        : dist2D(car.position, pedestrian) < 1.45;
+      const hit = vehicleOverlapsCircle(car, pedestrian.x, pedestrian.z, 0.45);
       if (hit) {
-        spawnDeathAnimation(pedestrians[i].mesh);
-        scene.remove(pedestrians[i].mesh);
+        const victim = pedestrians[i];
+        const vx = Math.sin(car.rotation.y) * carSpeed + carDriftVelocity.x;
+        const vz = Math.cos(car.rotation.y) * carSpeed + carDriftVelocity.z;
         pedestrians.splice(i, 1);
+        Ragdoll.spawn(victim.mesh, vx, vz);
+        window.PedNet?.hit(victim, vx, vz);
         addWanted(1);
         playKillSound();
         showToast('Hai investito un pedone! +ricercato');
@@ -204,12 +437,9 @@ function updateCar(dt) {
     }
   }
 
-  const speedKmh = getDisplayedSpeedKmh(carSpeed, vehicleType);
-  const speedGaugeFill = document.getElementById('speed-gauge-fill');
-  const capKmh = getVehicleDisplayMaxKmh(car);
-  const speedPct = Math.min(100, (speedKmh / Math.max(1, capKmh)) * 100);
-  if (speedGaugeFill) speedGaugeFill.style.width = speedPct + '%';
-  document.getElementById('speed-val').textContent = speedKmh;
+  const speedKmh = getDisplayedSpeedKmh(carSpeed);
+  updateSpeedometer(speedKmh, getVehicleDisplayMaxKmh(car));
+  updateGearIndicator();
   emitDriftSmoke(dt);
 
   // missione: raggiungi il marker
@@ -299,7 +529,11 @@ function emitDriftSmoke(dt) {
   const rearWheels = driftSmokeRearWheels;
   if (rearWheels.length === 0) return;
 
-  const interval = 0.09 - intensity * 0.06;
+  if (intensity > 0.12) {
+    rearWheels.forEach(wheel => addSkidMark(wheel, wheel.getWorldPosition(skidDummy.position)));
+  }
+
+  const interval = 0.07 - intensity * 0.048;
   const activeLimit = Math.min(getGraphicsSettings().smoke, DRIFT_SMOKE_POOL_SIZE);
   driftSmokeTimer -= dt;
   while (driftSmokeTimer <= 0) {
@@ -320,8 +554,8 @@ function emitDriftSmoke(dt) {
       data.age = 0;
       data.life = 1.35 + intensity * 0.8 + Math.random() * 0.4;
       data.startSize = 0.55 + Math.random() * 0.3;
-      data.endSize = 2.2 + intensity * 2.7;
-      data.opacity = 0.28 + intensity * 0.32;
+      data.endSize = 2.6 + intensity * 3.4;
+      data.opacity = 0.32 + intensity * 0.36;
       data.phase = Math.random() * Math.PI * 2;
       data.velocity.set(
         (carForwardScratch.x * forwardSpeed + carSideScratch.x * lateralSpeed) * 0.35 + (Math.random() - 0.5) * 0.8,
@@ -426,8 +660,7 @@ function updatePedestrians(dt) {
 
     if (userData.dyingAt) {
       if (clock.elapsedTime >= userData.dyingAt) {
-        spawnDeathAnimation(p.mesh);
-        scene.remove(p.mesh);
+        Ragdoll.shot(p.mesh);
         pedestrians.splice(i, 1);
         playKillSound();
       } else {
@@ -523,8 +756,7 @@ function updateBullets(dt) {
     bullets[i].life -= dt;
     if (bullets[i].life <= 0) {
       scene.remove(bullets[i].mesh);
-      // il materiale è condiviso: liberarlo costringerebbe a ricompilare lo shader
-      bullets[i].mesh.geometry.dispose();
+      fireWeapon.pool.push(bullets[i].mesh);
       bullets.splice(i, 1);
     }
   }
@@ -542,6 +774,7 @@ function updateWantedDecay() {
 }
 
 function updateCamera(dt) {
+  if (GasStation.updateCamera()) return;
   if (Workshop.updateCamera(dt)) return; // inquadratura fissa con il menu officina aperto
 
   const target = mode === 'car' ? car : player;
@@ -569,8 +802,10 @@ function updateCamera(dt) {
     .addScaledVector(aimDir, dist * viewDirection);
 
   Workshop.constrainCamera(cameraPositionScratch);
+  ShopInteriors.constrainCamera(cameraPositionScratch);
   camera.position.lerp(cameraPositionScratch, Math.min(1, dt * 10));
   Workshop.constrainCamera(camera.position);
+  ShopInteriors.constrainCamera(camera.position);
 
   if (cameraFrontView) {
     cameraLookAtScratch.copy(cameraPivotScratch);
@@ -610,14 +845,16 @@ function updateHUD() {
   if (mode === 'car') {
     speedWrap.style.display = 'block';
     carStatus.style.display = 'block';
-    const pct = Math.max(0, vehicleSpeedMult(car) * 100);
+    const pct = car.userData.isWrecked ? 0 : Math.max(0, car.userData.health ?? 100); // salute vera, non il moltiplicatore di velocità
     const vehicleType = car.userData.vehicleType || 'standard';
     const maxSpeed = getVehicleDisplayMaxKmh(car);
     document.getElementById('car-health-fill').style.width = pct + '%';
     document.getElementById('car-health-pct').textContent = Math.round(pct) + '%';
     document.getElementById('car-max-speed').textContent = maxSpeed + ' KM/H';
+    document.getElementById('fuel-fill').style.width = Workshop.getFuelPercent(car) + '%';
   } else {
     speedWrap.style.display = 'none';
+    if (gearbox.vehicle) resetGearbox(null);
     carStatus.style.display = 'none';
   }
 }
@@ -641,7 +878,7 @@ function updateDebugPanel() {
   const target = mode === 'car' ? car : player;
   const x = target ? target.position.x.toFixed(1) : '0.0';
   const z = target ? target.position.z.toFixed(1) : '0.0';
-  const speed = mode === 'car' ? getDisplayedSpeedKmh(carSpeed, car.userData.vehicleType || 'standard') : 0;
+  const speed = mode === 'car' ? getDisplayedSpeedKmh(carSpeed) : 0;
   const heading = target ? Math.round(THREE.MathUtils.radToDeg(target.rotation.y)) : 0;
   const cameraFov = Math.round(camera.fov);
   const daylight = Math.round(Math.max(0, Math.sin(dayTime * Math.PI * 2)) * 100);
@@ -692,13 +929,14 @@ function updateDayNight(dt) {
   sun.intensity = 0.15 + daylight * 1.1;
   hemi.intensity = 0.25 + daylight * 0.5;
   // di notte il sole è sotto l'orizzonte: inutile ricalcolare le ombre
-  renderer.shadowMap.autoUpdate = daylight > 0;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = daylight > 0 && Perf.shadowFrame();
 
   currentSkyColor.copy(nightSkyColor).lerp(daySkyColor, daylight);
   scene.background = currentSkyColor;
-  if (!scene.fog) scene.fog = new THREE.Fog(currentSkyColor, 60, settings.viewDistance);
+  if (!scene.fog) scene.fog = new THREE.Fog(currentSkyColor, 60, Perf.viewDistance());
   else scene.fog.color.copy(currentSkyColor);
-  scene.fog.far = settings.viewDistance;
+  scene.fog.far = Perf.viewDistance();
   updateStarField(daylight, clock.elapsedTime);
   updateHeadlights(dt, daylight, settings);
 
@@ -762,13 +1000,33 @@ function updateHeadlights(dt, daylight, settings) {
 
 // veicoli e persone nascosti nella nebbia non vengono disegnati
 function updateDistanceCulling() {
-  const limit = getGraphicsSettings().viewDistance;
+  const limit = Perf.viewDistance();
   const focus = mode === 'car' ? car.position : player.position;
   const near = object => {
     const dx = object.position.x - focus.x, dz = object.position.z - focus.z;
-    return dx * dx + dz * dz < limit * limit;
+    const d = dx * dx + dz * dz;
+    if (d < limit * limit) Perf.shadowLOD(object, d);
+    return d < limit * limit && !Perf.occluded(object, d);
   };
+  const level = {low: 0, medium: 1, high: 2}[graphicsQuality];
+  const scale = limit / getGraphicsSettings().viewDistance;
+  WorldKit.detailMeshes.forEach(mesh => {
+    const sphere = mesh.geometry.boundingSphere, tier = mesh.userData.tier;
+    const range = (tier === 2 ? 55 : level === 2 ? 110 : 60) * scale + sphere.radius;
+    const dx = mesh.position.x + sphere.center.x - focus.x, dz = mesh.position.z + sphere.center.z - focus.z;
+    mesh.visible = level >= tier && dx * dx + dz * dz < range * range;
+  });
   worldVehicles.forEach(vehicle => {vehicle.visible = vehicle === car || near(vehicle);});
+  // abitacoli disegnati solo da vicino
+  const reach = {low: 12, medium: 25, high: 40}[graphicsQuality];
+  [...worldVehicles, ...policeCars.map(unit => unit.mesh)].forEach(v => {
+    const dx = v.position.x - focus.x, dz = v.position.z - focus.z;
+    if (v.userData.interior) v.userData.interior.visible = v === car || dx * dx + dz * dz < reach * reach;
+    // le gambe dei guidatori si disegnano solo quando si vede l'abitacolo
+    const driver = v.userData.driverMesh;
+    if (v.userData.interior && driver && driver.userData.carLegs)
+      driver.userData.carLegs.forEach(leg => { leg.visible = v.userData.interior.visible; });
+  });
   pedestrians.forEach(p => {p.mesh.visible = near(p.mesh);});
   policeCars.forEach(unit => {
     unit.mesh.visible = near(unit.mesh);
@@ -788,7 +1046,10 @@ function drawShopMarker(ctx, label, x, y) {
   ctx.fillStyle = '#302819';
   ctx.strokeStyle = '#302819';
 
-  if (label === 'BAR') {
+  if (label === 'BENZINAIO') {
+    ctx.fillRect(x - 3.5, y - 3.5, 5, 7.5);
+    ctx.strokeRect(x + 2.5, y - 2, 1.5, 4);
+  } else if (label === 'BAR') {
     ctx.fillRect(x - 3, y - 2, 5, 5);
     ctx.beginPath();
     ctx.arc(x + 2.4, y - 0.5, 1.5, -Math.PI / 2, Math.PI / 2);
@@ -860,10 +1121,10 @@ function drawShopMarker(ctx, label, x, y) {
   ctx.restore();
 }
 
-function drawMinimap() {
-  const canvas = document.getElementById('minimap');
+function drawMinimap(canvas = document.getElementById('minimap'), zoom = 1) {
   const ctx = canvas.getContext('2d');
-  const W = canvas.width, H = canvas.height;
+  const W = canvas.width / zoom, H = canvas.height / zoom;
+  ctx.setTransform(zoom, 0, 0, zoom, 0, 0);
   ctx.clearRect(0, 0, W, H);
 
   const scale = W / (BLOCKS * BLOCK_SIZE * 1.5);
@@ -948,6 +1209,8 @@ function drawMinimap() {
     });
   }
 
+  BigMap.overlayMinimap(ctx, toMap);
+
   // player
   const heading = mode === 'car' ? car.rotation.y : player.rotation.y;
   const directionX = Math.sin(heading);
@@ -1025,6 +1288,7 @@ function animate() {
   if (!running || paused || window.__gameFatalError) return;
 
   const dt = Math.min(0.05, clock.getDelta());
+  Perf.frame();
   animationFrameId = requestAnimationFrame(animate);
 
   updateDayNight(dt);
@@ -1032,7 +1296,8 @@ function animate() {
   Workshop.update(dt);
 
   // con il menu officina aperto il resto del gioco è in attesa
-  if (Workshop.isOpen()) {
+  GasStation.update(dt);
+  if (Workshop.isOpen() || GasStation.isOpen()) {
     currentDriftIntensity = 0;
     updateVehicleEngine();
     updateDriftSound();
@@ -1043,7 +1308,7 @@ function animate() {
   }
 
   if (mode === 'car') updateCar(dt);
-  else {
+  else if (!Crash.isThrown()) {
     currentDriftIntensity = 0;
     updatePlayerFoot(dt);
   }
@@ -1058,6 +1323,8 @@ function animate() {
   updatePoliceHelicopters(dt);
   updateDeathAnimations(dt);
   resolveVehicleCollisions(dt);
+  Crash.update(dt);
+  separateCharactersFromVehicles();
   updateVehicleDamageEffects(dt);
   removeDestroyedVehicles();
   updateCoins(dt);
@@ -1069,15 +1336,17 @@ function animate() {
   updateDriftSound();
   updateSiren(dt);
   updateCamera(dt);
+  Crash.updateEffects(dt);
   updateDebugPanel();
   hudUpdateTimer += dt;
   if (hudUpdateTimer >= HUD_UPDATE_INTERVAL) {
     hudUpdateTimer %= HUD_UPDATE_INTERVAL;
     updateHUD();
     drawMinimap();
+    BigMap.draw();
   }
   if (window.StarCityMods) StarCityMods.update(dt);
-  checkBusted();
+  if (!Crash.isBusy()) checkBusted(); // prima si vede la fine dell'incidente
 
   renderer.render(scene, camera);
 }
@@ -1109,6 +1378,8 @@ function togglePause(forceState) {
   syncPauseButton();
 
   if (paused) {
+    stopVehicleHorn();
+    BigMap.close(false);
     // i tasti rilasciati durante la pausa non devono restare "premuti"
     Object.keys(keys).forEach(key => {keys[key] = false;});
     aiming = false;
@@ -1120,7 +1391,7 @@ function togglePause(forceState) {
   } else {
     clock.getDelta();
     startAnimationLoop();
-    if (!Workshop.isOpen() && renderer && document.pointerLockElement !== renderer.domElement && renderer.domElement.requestPointerLock) {
+    if (!Workshop.isOpen() && !GasStation.isOpen() && renderer && document.pointerLockElement !== renderer.domElement && renderer.domElement.requestPointerLock) {
       const lockRequest = renderer.domElement.requestPointerLock();
       if (lockRequest && lockRequest.catch) lockRequest.catch(() => {});
     }

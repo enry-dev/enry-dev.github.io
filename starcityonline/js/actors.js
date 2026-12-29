@@ -2,7 +2,7 @@
 // ACTORS.JS — personaggi, armi, oggetti di gioco
 // ---------------------------------------------------------------------
 //  1. ActorKit      geometrie e materiali condivisi
-//  2. Personaggi    arti, volto, capelli, aspetto casuale
+//  2. Personaggi    (i modelli delle persone sono in humans.js)
 //  3. Animazioni    camminata, morte
 //  4. Giocatore     modello e armi
 //  5. Pedoni        spawn e punti sul marciapiede
@@ -11,12 +11,6 @@
 
 // distanza dei pedoni dal centro strada (oltre il bordo carreggiata)
 const SIDEWALK_MARGIN = 2.3;
-const SKIN_TONES = [0xffd9b3, 0xf1c08f, 0xd9a06b, 0xa8704a, 0x7a4b31, 0xffe3c9];
-const HAIR_COLORS = [0x17120e, 0x3b2416, 0x6e4524, 0xc49a52, 0x8d8d8d, 0x8c2f1b];
-const HAIR_STYLES = ['short', 'short', 'long', 'bun', 'cap', 'spiky', 'bald'];
-const PANTS_COLORS = [0x27384f, 0x3a4a63, 0x2b2b2e, 0x6b5b45, 0x4d5a45, 0x8b8f96];
-const SHOE_COLORS = [0x171717, 0xe8e6df, 0x5a3b26, 0x8f2d2d];
-const SHIRT_COLORS = [0xe8892b, 0x4caf62, 0xc25a8e, 0xe9e7e0, 0x7f8c93, 0x14a8b0, 0xc9403a, 0x3558a8, 0xd9b32f, 0x5b4a8a];
 
 // ---------------------------------------------------------------------
 // 1. ACTORKIT
@@ -86,29 +80,6 @@ const ActorKit = (() => {
     return m;
   }
 
-  // segmento di arto arrotondato che scende da y=0 a y=-length
-  const limb = (top, bottom, length) => cached(`limb|${top}|${bottom}|${length}`, () => merge([
-    cyl(top, bottom, length, 0, -length / 2, 0),
-    ball(top, 0, 0, 0),
-    ball(bottom, 0, -length, 0)
-  ]));
-
-  // busto sagomato: vita stretta, petto largo, spalle tonde
-  const TORSO_PROFILE = [[0, 0], [0.8, 0], [0.88, 0.1], [0.8, 0.28], [0.95, 0.55], [1.08, 0.78], [1, 0.9], [0.65, 0.98], [0, 1]];
-  function lathe(profile, radius, bottom, top, segments, start, angle) {
-    const points = profile.map(([r, y]) => new THREE.Vector2(r * radius, bottom + y * (top - bottom)));
-    const g = new THREE.LatheGeometry(points, segments, start, angle);
-    g.scale(1.1, 1, 0.72);
-    return g;
-  }
-  const torso = (radius, bottom, top) => cached(`torso|${radius}|${bottom}|${top}`,
-    () => lathe(TORSO_PROFILE, radius, bottom, top, 18));
-  // striscia frontale che segue il busto (maglietta, cravatta, zip)
-  const torsoPanel = (body, halfAngle, grow) => {
-    const {radius, bottom, top} = body.userData.torso;
-    return lathe(TORSO_PROFILE.slice(1, -1), radius * grow, bottom, top, 6, -halfAngle, halfAngle * 2);
-  };
-
   const glowTexture = () => cached('glow', () => {
     const c = document.createElement('canvas');
     c.width = c.height = 128;
@@ -123,229 +94,21 @@ const ActorKit = (() => {
   });
 
   return {cached, pick, material, vertexMaterial, place, box, ball, cyl, merge, painted,
-          mesh, limb, torso, torsoPanel, glowTexture};
+          mesh, glowTexture};
 })();
 
 // ---------------------------------------------------------------------
 // 2. PERSONAGGI
 // ---------------------------------------------------------------------
-function randomCharacterLook() {
-  const {pick} = ActorKit;
-  return {
-    skin: pick(SKIN_TONES),
-    hair: pick(HAIR_COLORS),
-    hairStyle: pick(HAIR_STYLES),
-    pants: pick(PANTS_COLORS),
-    shoes: pick(SHOE_COLORS),
-    glasses: Math.random() < 0.18
-  };
-}
-
-// Aggiunge gambe (con ginocchia), braccia (con gomiti) e mani. Se il gruppo
-// ha già un busto cilindrico, lo sostituisce con uno sagomato.
-// Aspetto facoltativo in group.userData.look.
-function addHumanoidLimbs(group, material, bodyHeight = 1.1) {
-  const {cached, mesh, limb, painted, box, torso, material: shared, vertexMaterial} = ActorKit;
-  const look = group.userData.look || {};
-  const legHeight = 0.72;
-  const thigh = 0.37, shin = legHeight - thigh;
-
-  const head = group.children.find(c => c.isMesh && c.geometry.type === 'SphereGeometry');
-  const skinColor = look.skin !== undefined ? look.skin : head ? head.material.color.getHex() : SKIN_TONES[0];
-  const skinMaterial = shared(skinColor, 0.75);
-
-  const pantsMaterial = material.clone();
-  if (look.pants !== undefined) pantsMaterial.color.setHex(look.pants);
-  else pantsMaterial.color.multiplyScalar(0.5);
-  const sleeveMaterial = material.clone();
-
-  // busto
-  const body = group.children.find(c => c.isMesh && c.geometry.parameters &&
-    c.geometry.parameters.radiusTop !== undefined);
-  if (body) {
-    const {radiusTop, height} = body.geometry.parameters;
-    const top = height / 2;
-    const bottom = Math.max(-height / 2, legHeight - 0.08 - body.position.y);
-    body.geometry = torso(radiusTop, bottom, top);
-    body.userData.torso = {radius: radiusTop, bottom, top};
-    // cintura, bacino e collo
-    mesh(body, cached(`hips|${radiusTop}|${bottom}`, () => painted([
-      [ActorKit.place(new THREE.CylinderGeometry(radiusTop * 0.9, radiusTop * 0.9, 0.07, 18), 0, bottom + 0.03, 0), 0x1b1714],
-      [box(0.09, 0.06, 0.03, 0, bottom + 0.03, radiusTop * 0.93), 0xc8a64a]
-    ])), vertexMaterial(0.5, 0.3), false).scale.set(1.1, 1, 0.74);
-    mesh(body, cached(`neck|${top}`, () => ActorKit.cyl(0.1, 0.11, 0.2, 0, top + 0.02, 0)), skinMaterial, false);
-  }
-
-  group.userData.limbs = {leftLeg: null, rightLeg: null, leftArm: null, rightArm: null, leftHand: null, rightHand: null};
-  const limbs = group.userData.limbs;
-  const shoeColor = look.shoes !== undefined ? look.shoes : 0x171717;
-  const shoeGeometry = cached(`shoe|${shoeColor}`, () => painted([
-    [box(0.22, 0.1, 0.3, 0, 0.01, -0.02), shoeColor],
-    [ActorKit.place(new THREE.SphereGeometry(0.115, 12, 8), 0, -0.01, 0.13), shoeColor],
-    [box(0.24, 0.045, 0.4, 0, -0.045, 0.03), 0x0d0d0d]
-  ]));
-
-  [-1, 1].forEach(side => {
-    const prefix = side < 0 ? 'left' : 'right';
-
-    const legPivot = new THREE.Group();
-    legPivot.position.set(side * 0.16, legHeight, 0);
-    mesh(legPivot, limb(0.125, 0.1, thigh), pantsMaterial);
-    const knee = new THREE.Group();
-    knee.position.y = -thigh;
-    legPivot.add(knee);
-    mesh(knee, limb(0.1, 0.08, shin - 0.08), pantsMaterial);
-    mesh(knee, shoeGeometry, vertexMaterial(0.6)).position.set(0, -shin + 0.065, 0.04);
-    group.add(legPivot);
-
-    const armLength = bodyHeight * 0.62;
-    const armPivot = new THREE.Group();
-    armPivot.position.set(side * 0.43, bodyHeight * 1.25, 0);
-    armPivot.rotation.z = side * -0.12;
-    mesh(armPivot, limb(0.11, 0.085, armLength / 2), sleeveMaterial);
-    const elbow = new THREE.Group();
-    elbow.position.y = -armLength / 2;
-    armPivot.add(elbow);
-    mesh(elbow, limb(0.085, 0.065, armLength / 2 - 0.04), sleeveMaterial);
-
-    const hand = mesh(elbow, cached('hand', () => ActorKit.merge([
-      ActorKit.ball(0.095),
-      box(0.05, 0.1, 0.07, 0.055, 0.015, 0.045, 0, 0, 0.5)
-    ])), skinMaterial);
-    hand.position.set(0, -armLength / 2 - 0.05, 0);
-    group.add(armPivot);
-
-    limbs[`${prefix}Leg`] = legPivot;
-    limbs[`${prefix}Arm`] = armPivot;
-    limbs[`${prefix}Hand`] = hand;
-    limbs[`${prefix}Knee`] = knee;
-    limbs[`${prefix}Elbow`] = elbow;
-  });
-}
-
-function hairGeometry(style, r, color) {
-  return ActorKit.cached(`hair|${style}|${r}|${color}`, () => {
-    const {box, ball, place, painted} = ActorKit;
-    // calotta inclinata all'indietro, per lasciare libera la fronte
-    const cap = (scale, angle, tilt = -0.42) => place(
-      new THREE.SphereGeometry(r * scale, 18, 10, 0, Math.PI * 2, 0, Math.PI * angle), 0, 0, 0, tilt);
-    if (style === 'cap') {
-      return painted([
-        [cap(1.1, 0.42, -0.12), color],
-        [box(r * 1.15, r * 0.1, r * 0.75, 0, r * 0.55, r * 1.1, 0.1), color],
-        [ball(r * 0.1, 0, r * 1.1, 0), 0xf2f2f2]
-      ]);
-    }
-    const pieces = [[cap(1.07, 0.46), color]];
-    if (style === 'long') {
-      pieces.push([box(r * 1.7, r * 1.6, r * 0.45, 0, -r * 0.45, -r * 0.85), color]);
-      [-1, 1].forEach(s => pieces.push([box(r * 0.3, r * 1.3, r * 0.7, s * r * 0.95, -r * 0.35, -r * 0.35), color]));
-    } else if (style === 'bun') {
-      pieces.push([ball(r * 0.45, 0, r * 0.75, -r * 0.85), color]);
-    } else if (style === 'spiky') {
-      for (let i = 0; i < 9; i++) {
-        const x = (i % 3 - 1) * r * 0.5, z = (Math.floor(i / 3) - 1.3) * r * 0.45;
-        pieces.push([place(new THREE.ConeGeometry(r * 0.2, r * 0.6, 6), x, r * 1.1, z, z * 1.4, 0, -x * 1.4), color]);
-      }
-    }
-    return painted(pieces);
-  });
-}
-
-// occhi, sopracciglia, naso, bocca e (per civili e giocatore) capelli
-function addSimpleFace(group, headY, scale = 1) {
-  const {cached, mesh, painted, box, ball, vertexMaterial, material} = ActorKit;
-  if (!group.userData.look && group.userData.isCivilian) group.userData.look = randomCharacterLook();
-  const look = group.userData.look;
-
-  const head = group.children.find(c => c.isMesh && c.geometry.type === 'SphereGeometry' &&
-    Math.abs(c.position.y - headY) < 0.2);
-  const r = head ? head.geometry.parameters.radius : 0.27 * scale;
-  let skin = look ? look.skin : head ? head.material.color.getHex() : SKIN_TONES[0];
-  if (head) {
-    head.geometry = cached(`head|${r}`, () => new THREE.SphereGeometry(r, 20, 16));
-    head.material = material(skin, 0.75);
-  }
-
-  const face = new THREE.Group();
-  face.position.set(0, headY, 0);
-  const glasses = !!(look && look.glasses);
-  mesh(face, cached(`face|${r}|${skin}|${glasses}`, () => {
-    // z sulla superficie della testa, così i dettagli non restano sepolti
-    const front = (x, y) => Math.sqrt(Math.max(0, r * r - x * x - y * y));
-    const pieces = [];
-    [-0.34, 0.34].forEach(k => {
-      const x = k * r, y = r * 0.12;
-      const eye = new THREE.SphereGeometry(r * 0.15, 10, 8);
-      eye.scale(1, 0.85, 0.45);
-      eye.translate(x, y, front(x, y));
-      pieces.push([eye, 0xf7f5f0]);
-      pieces.push([ball(r * 0.075, x, y, front(x, y) + r * 0.05), 0x1d1410]);
-      pieces.push([box(r * 0.32, r * 0.07, r * 0.08, x, r * 0.35, front(x, r * 0.35), 0, 0, -k * 0.25), 0x33221a]);
-      pieces.push([ball(r * 0.17, k * r * 2.9, 0, -r * 0.02), skin]);   // orecchie
-      if (glasses) {
-        pieces.push([ActorKit.place(new THREE.TorusGeometry(r * 0.21, r * 0.028, 6, 16), x, y, front(x, y) + r * 0.1), 0x16181b]);
-      }
-    });
-    if (glasses) pieces.push([box(r * 0.28, r * 0.04, r * 0.04, 0, r * 0.15, front(0, r * 0.15) + r * 0.1), 0x16181b]);
-    pieces.push([ball(r * 0.12, 0, -r * 0.1, front(0, -r * 0.1)), skin]);
-    pieces.push([box(r * 0.38, r * 0.075, r * 0.07, 0, -r * 0.4, front(0, -r * 0.4)), 0x7a3a34]);
-    return painted(pieces);
-  }), vertexMaterial(0.55), false);
-
-  if (look && look.hairStyle !== 'bald') {
-    mesh(face, hairGeometry(look.hairStyle, r, look.hair), vertexMaterial(0.9));
-  }
-  group.add(face);
+function randomCharacterLook(overrides) {
+  return Humans.randomLook(overrides);
 }
 
 // ---------------------------------------------------------------------
 // 3. ANIMAZIONI
 // ---------------------------------------------------------------------
 function animateHumanoid(group, movement, dt) {
-  const limbs = group.userData.limbs;
-  if (!limbs) return;
-  group.userData.walkPhase = (group.userData.walkPhase || 0) + movement * dt * 1.7;
-  const walking = Math.abs(movement) > 0.05;
-  const phase = group.userData.walkPhase;
-  const stride = walking ? Math.min(0.75, 0.45 + Math.abs(movement) * 0.035) : 0;
-  const swing = Math.sin(phase) * stride;
-  const blend = Math.min(1, dt * 10);
-  const ease = (part, target, axis = 'x') => {
-    if (part) part.rotation[axis] += (target - part.rotation[axis]) * blend;
-  };
-
-  if (group === player && group.userData.punchTimer > 0) {
-    group.userData.punchTimer = Math.max(0, group.userData.punchTimer - dt);
-  }
-  const punchProgress = group === player ? 1 - (group.userData.punchTimer || 0) / 0.34 : 0;
-  const punchPower = Math.max(0, 1 - Math.abs(punchProgress * 2 - 1));
-  const punchingPlayer = group === player && currentWeapon === 'unarmed' && punchPower > 0;
-  const aimingPlayer = group === player && currentWeapon !== 'unarmed' &&
-    typeof aiming !== 'undefined' && aiming;
-  const civilianPose = group.userData.isCivilian && !aimingPlayer;
-
-  ease(limbs.leftLeg, swing);
-  ease(limbs.rightLeg, -swing);
-  // il ginocchio si piega mentre la gamba torna in avanti
-  ease(limbs.leftKnee, walking ? Math.max(0, -Math.cos(phase)) * stride * 1.5 : 0);
-  ease(limbs.rightKnee, walking ? Math.max(0, Math.cos(phase)) * stride * 1.5 : 0);
-
-  ease(limbs.leftArm, punchingPlayer ? -1.2 - punchPower * 0.55 :
-    aimingPlayer ? -0.68 : civilianPose ? -swing * 0.75 : -0.58);
-  ease(limbs.rightArm, aimingPlayer ? -0.68 : civilianPose ? swing * 0.75 : -swing * 0.45);
-  // il braccio con l'arma resta teso (la mira non cambia)
-  ease(limbs.leftElbow, punchingPlayer ? -0.2 - punchPower * 0.25 :
-    civilianPose ? -0.2 - Math.max(0, swing) * 0.5 : 0);
-  ease(limbs.rightElbow, aimingPlayer ? 0 : -0.2 - (walking ? Math.max(0, -swing) * 0.5 : 0));
-
-  if (group === player) ease(limbs.rightArm, aimingPlayer ? -0.42 : -0.12, 'z');
-
-  if (group === player && group.userData.weaponMesh) {
-    const elbow = limbs.leftElbow ? limbs.leftElbow.rotation.x : 0;
-    group.userData.weaponMesh.rotation.x = -(limbs.leftArm.rotation.x + elbow);
-    group.userData.weaponMesh.rotation.z = -limbs.leftArm.rotation.z;
-  }
+  Humans.animate(group, movement, dt);
 }
 
 function spawnDeathAnimation(character) {
@@ -394,6 +157,7 @@ function spawnDeathAnimation(character) {
 }
 
 function updateDeathAnimations(dt) {
+  Ragdoll.update(dt);
   for (let i = deathAnimations.length - 1; i >= 0; i--) {
     const animation = deathAnimations[i];
     animation.age += dt;
@@ -438,23 +202,19 @@ function updateDeathAnimations(dt) {
 // cicatrice, collana d'oro, guanti senza dita e anfibi.
 function buildPlayer() {
   player = new THREE.Group();
-  player.userData.look = {
-    skin: 0xe0ac82, hair: 0x120d0a, hairStyle: 'bald',   // i capelli li copre il berretto
-    pants: 0x262a24, shoes: 0x111111, glasses: false
-  };
-  const bodyMat = new THREE.MeshStandardMaterial({color: 0x1b1b1f, roughness: 0.42, metalness: 0.28});
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.2, 10), bodyMat);
-  body.position.y = 1.0; body.castShadow = true;
-  player.userData.bodyBottomY = body.position.y - 0.6;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 10), new THREE.MeshStandardMaterial({color: 0xe0ac82}));
-  head.position.y = 1.85; head.castShadow = true;
-  player.userData.headTopY = head.position.y + 0.32;
-  player.add(body, head);
-  addHumanoidLimbs(player, bodyMat, 1.2);
-  addSimpleFace(player, 1.85, 1.12);
-
-  addCriminalOutfit(player, body);
-  addCriminalHead(player, 1.85, 0.32);
+  const look = Humans.randomLook({
+    sex: 'm', age: 'adult', build: 'average', tone: 2, skin: 0xd6a07c,
+    hair: 0x1a110c, hairStyle: 'buzz', beard: 'stubble', eyes: 0x4a3018, face: 1, freckles: false,
+    top: 'jacket', jacketColor: 0x222227, innerColor: 0x74141b, topColor: 0x222227, stripes: false,
+    bottom: 'trousers', pants: 0x2c3029, shoes: 0x141312, shoeStyle: 'boot',
+    glasses: false, sunglasses: false, hat: 'beanie', hatColor: 0x23252b, bag: null, watch: false,
+    detailed: true,
+    height: 1.02, gait: {stride: 1.02, arm: 0.95, sway: 1.1, lean: 0.015}
+  });
+  Humans.build(player, look);
+  player.scale.setScalar(1);
+  addCriminalOutfit(player);
+  addCriminalHead(player);
 
   player.position.copy(PLAYER_HOME);
   scene.add(player);
@@ -462,103 +222,94 @@ function buildPlayer() {
 }
 
 // vestiti e accessori del giocatore
-function addCriminalOutfit(group, body) {
-  const {box, ball, cyl, place, painted, mesh, vertexMaterial, torsoPanel} = ActorKit;
-  const leather = 0x2b2b31, black = 0x0e0e10, shirt = 0x7d1418, silver = 0xb9bec4, bone = 0xd9d4c4;
+function addCriminalOutfit(group) {
+  const {box, ball, cyl, place, painted, mesh, vertexMaterial} = ActorKit;
+  const black = 0x0e0e10, silver = 0xb9bec4, bone = 0xd9d4c4, leather = 0x17171b;
+  const chest = group.userData.chest;
+  const shape = Humans.torsoShape(group.userData.look);
+  const front = (x, y, g) => shape.front(x, y, g);
+  const back = (x, y, g) => shape.surf(y, Math.PI - Math.asin(x / shape.at(y).w), g)[2];
 
-  // giubbotto aperto sulla maglia rossa scura, con risvolti, zip e cappuccio
-  mesh(body, painted([
-    [torsoPanel(body, 0.46, 1.025), black],
-    [torsoPanel(body, 0.34, 1.04), shirt],
-    [box(0.2, 0.09, 0.07, -0.15, 0.5, 0.22, 0, 0, 0.75), leather],
-    [box(0.2, 0.09, 0.07, 0.15, 0.5, 0.22, 0, 0, -0.75), leather],
-    [box(0.014, 0.34, 0.014, -0.15, 0.08, 0.235), silver],
-    [box(0.014, 0.34, 0.014, 0.15, 0.08, 0.235), silver],
-    [place(new THREE.TorusGeometry(0.17, 0.075, 8, 18), 0, 0.55, -0.07, Math.PI / 2 - 0.25), 0x3a3c40],
-    // teschio sulla schiena
-    [place(new THREE.CylinderGeometry(0.12, 0.12, 0.025, 18), 0, 0.27, -0.265, Math.PI / 2), bone],
-    [box(0.13, 0.09, 0.025, 0, 0.15, -0.262), bone],
-    [ball(0.03, -0.045, 0.27, -0.275), black],
-    [ball(0.03, 0.045, 0.27, -0.275), black],
-    [box(0.012, 0.06, 0.03, -0.025, 0.13, -0.265), black],
-    [box(0.012, 0.06, 0.03, 0.025, 0.13, -0.265), black],
-    [box(0.36, 0.035, 0.025, 0, 0.09, -0.255, 0, 0, 0.5), bone],
-    [box(0.36, 0.035, 0.025, 0, 0.09, -0.255, 0, 0, -0.5), bone]
-  ]), vertexMaterial(0.55, 0.2));
+  const pieces = [];
+  // zip aperte, tasche e teschio sulla schiena
+  [-1, 1].forEach(s => {
+    Humans.span(1.0, 1.36, 9).forEach(y => {
+      const x = s * (0.096 + (y - 1.08) * 0.2);
+      pieces.push([box(0.007, 0.042, 0.008, x, y, front(x, y, 0.013)), silver]);
+    });
+    pieces.push([box(0.06, 0.007, 0.012, s * 0.115, 1.17, front(s * 0.115, 1.17, 0.008), 0, s * 0.5, s * 0.6), silver]);
+  });
+  const bz = back(0, 1.36, 0.012);
+  pieces.push(
+    [place(new THREE.CylinderGeometry(0.066, 0.066, 0.012, 20), 0, 1.385, bz, Math.PI / 2), bone],
+    [box(0.072, 0.046, 0.012, 0, 1.318, bz), bone],
+    [ball(0.017, -0.025, 1.385, bz - 0.006), black],
+    [ball(0.017, 0.025, 1.385, bz - 0.006), black],
+    [box(0.007, 0.03, 0.014, -0.014, 1.31, bz), black],
+    [box(0.007, 0.03, 0.014, 0.014, 1.31, bz), black],
+    [box(0.21, 0.019, 0.01, 0, 1.268, back(0, 1.268, 0.012), 0, 0, 0.45), bone],
+    [box(0.21, 0.019, 0.01, 0, 1.268, back(0, 1.268, 0.012), 0, 0, -0.45), bone]
+  );
+  mesh(chest, painted(pieces), vertexMaterial(0.5, 0.3), false);
 
   // collana d'oro con medaglione
-  const chain = new THREE.TorusGeometry(0.14, 0.017, 8, 24, Math.PI);
-  chain.rotateZ(Math.PI);
-  mesh(body, painted([
-    [place(chain, 0, 0.52, 0.262, -0.22), 0xffc83d],
-    [place(new THREE.CylinderGeometry(0.05, 0.05, 0.025, 14), 0, 0.355, 0.302, Math.PI / 2), 0xffc83d]
-  ]), vertexMaterial(0.22, 0.75));
+  const curve = new THREE.CatmullRomCurve3(Humans.span(-1, 1, 8).map(k => {
+    const x = k * 0.062, y = 1.445 + k * k * 0.13;
+    return new THREE.Vector3(x, y, front(x, Math.min(y, 1.57), 0.016));
+  }));
+  mesh(chest, painted([
+    [new THREE.TubeGeometry(curve, 28, 0.0055, 6, false), 0xffc83d],
+    [place(new THREE.CylinderGeometry(0.022, 0.022, 0.009, 16), 0, 1.425, front(0, 1.425, 0.022), Math.PI / 2), 0xffc83d]
+  ]), vertexMaterial(0.22, 0.75), false);
 
   const limbs = group.userData.limbs;
 
   // guanti senza dita e orologio
   const glove = painted([
-    [new THREE.SphereGeometry(0.105, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.6), black],
-    [cyl(0.088, 0.088, 0.07, 0, 0.085, 0), black]
+    [place(new THREE.CylinderGeometry(0.031, 0.024, 0.085, 12), 0, 0.004, 0).scale(0.78, 1, 1.66), black],
+    [cyl(0.03, 0.03, 0.035, 0, 0.055, 0), leather]
   ]);
-  [limbs.leftHand, limbs.rightHand].forEach(hand => mesh(hand, glove, vertexMaterial(0.6, 0.1)));
-  mesh(limbs.rightHand, painted([
-    [cyl(0.092, 0.092, 0.035, 0, 0.14, 0), 0xffc83d],
-    [box(0.025, 0.07, 0.07, 0.095, 0.14, 0), 0x16181c]
-  ]), vertexMaterial(0.25, 0.7));
+  [limbs.leftHand, limbs.rightHand].forEach(hand => mesh(hand, glove, vertexMaterial(0.6, 0.1), false));
+  mesh(limbs.rightElbow, painted([
+    [cyl(0.034, 0.034, 0.022, 0, -0.232, 0).scale(1, 1, 1.12), 0xffc83d],
+    [box(0.01, 0.034, 0.034, 0.035, -0.232, 0), 0x16181c]
+  ]), vertexMaterial(0.25, 0.7), false);
 
-  // tasconi sui pantaloni e anfibi
+  // tasconi sui pantaloni e bordo degli anfibi
   [[-1, limbs.leftLeg, limbs.leftKnee], [1, limbs.rightLeg, limbs.rightKnee]].forEach(([side, leg, knee]) => {
     mesh(leg, painted([
-      [box(0.06, 0.17, 0.15, side * 0.11, -0.22, 0), 0x31362d],
-      [box(0.07, 0.035, 0.16, side * 0.113, -0.14, 0), black]
+      [box(0.03, 0.12, 0.095, side * 0.072, -0.25, 0), 0x363b32],
+      [box(0.036, 0.025, 0.102, side * 0.073, -0.19, 0), 0x1f221d]
     ]), vertexMaterial(0.9));
     mesh(knee, painted([
-      [cyl(0.11, 0.115, 0.17, 0, -0.23, 0), black],
-      [cyl(0.118, 0.118, 0.022, 0, -0.17, 0), 0x44464b]
+      [cyl(0.056, 0.059, 0.13, 0, -0.34, 0), black],
+      [cyl(0.06, 0.06, 0.018, 0, -0.275, 0), 0x3a3c41]
     ]), vertexMaterial(0.5, 0.2));
+    // la scarpa resta l'ultimo elemento del ginocchio
+    knee.add(knee.userData.shoe);
   });
 }
 
-// berretto, sguardo accigliato, barba incolta, cicatrice e orecchino
-function addCriminalHead(group, headY, r) {
-  const {box, ball, place, painted, mesh, vertexMaterial} = ActorKit;
-  const details = new THREE.Group();
-  details.position.set(0, headY, 0);
-  // distanza della superficie del viso nel punto (x, y)
-  const front = (x, y) => Math.sqrt(Math.max(0, r * r - x * x - y * y));
-  // pezzo appoggiato sul viso, orientato come la superficie
-  const onFace = (w, h, x, y, tilt) =>
-    box(w, h, r * 0.07, x, y, front(x, y) + r * 0.025, 0, Math.atan2(x, front(x, y)), tilt);
-
-  const beanie = new THREE.SphereGeometry(r * 1.09, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.36);
-  beanie.rotateX(-0.25);
-  const brim = new THREE.TorusGeometry(r * 0.99, r * 0.085, 8, 28);
-  brim.rotateX(Math.PI / 2);
-  brim.translate(0, r * 0.46, 0);
-  brim.rotateX(-0.25);
-  mesh(details, painted([[beanie, 0x202228], [brim, 0x121316]]), vertexMaterial(0.95));
-
-  mesh(details, painted([
-    // sopracciglia aggrottate
-    [onFace(r * 0.42, r * 0.15, -r * 0.34, r * 0.34, -0.28), 0x140c08],
-    [onFace(r * 0.42, r * 0.15, r * 0.34, r * 0.34, 0.28), 0x140c08],
-    // cicatrice sulla guancia
-    [onFace(r * 0.05, r * 0.4, r * 0.56, -r * 0.14, -0.35), 0x9c4a45],
-    [onFace(r * 0.17, r * 0.035, r * 0.52, -r * 0.08, -0.35), 0x9c4a45],
-    [onFace(r * 0.17, r * 0.035, r * 0.59, -r * 0.23, -0.35), 0x9c4a45],
-    // orecchino
-    [place(new THREE.TorusGeometry(r * 0.1, r * 0.025, 6, 14), -r * 1.07, -r * 0.2, 0, 0, Math.PI / 2), 0xffc83d],
-    // pizzetto
-    [ball(r * 0.13, 0, -r * 0.66, front(0, -r * 0.66) - r * 0.05), 0x1c120c]
-  ]), vertexMaterial(0.7));
-
-  // barba di qualche giorno
-  mesh(details, new THREE.SphereGeometry(r * 1.008, 24, 8,
-    Math.PI / 2 - 1.25, 2.5, Math.PI * 0.6, Math.PI * 0.24),
-    new THREE.MeshStandardMaterial({color: 0x241710, transparent: true, opacity: 0.5, roughness: 1}), false);
-
-  group.add(details);
+// cicatrice sulla guancia e orecchino
+function addCriminalHead(group) {
+  const {box, place, painted, mesh, vertexMaterial} = ActorKit;
+  const z = (x, y) => Humans.headPoint(y, frontAngle(x, y), false)[2] + 0.001;
+  // angolo (parametro della testa) del punto frontale x
+  function frontAngle(x, y) {
+    let low = -1.6, high = 1.6;
+    for (let i = 0; i < 20; i++) {
+      const mid = (low + high) / 2;
+      if (Humans.headPoint(y, mid, false)[0] < x) low = mid; else high = mid;
+    }
+    return (low + high) / 2;
+  }
+  const scar = (x, y, w, h, tilt) => box(w, h, 0.0025, x, y, z(x, y), 0, x * 9, tilt);
+  mesh(group.userData.head, painted([
+    [scar(0.047, -0.028, 0.0045, 0.036, -0.38), 0xa4554e],
+    [scar(0.044, -0.021, 0.014, 0.0028, -0.38), 0xa4554e],
+    [scar(0.050, -0.037, 0.014, 0.0028, -0.38), 0xa4554e],
+    [place(new THREE.TorusGeometry(0.009, 0.0022, 6, 14), -0.087, -0.031, -0.012, 0, Math.PI / 2), 0xffc83d]
+  ]), vertexMaterial(0.5, 0.3), false);
 }
 
 // modelli rivolti verso +z; ogni arma è un'unica mesh in cache
@@ -651,9 +402,8 @@ function createPlayerWeaponMesh(weaponKey) {
     dynamite: [0, 0.11, 0.3]
   };
   weapon.userData.muzzlePosition = new THREE.Vector3(...(muzzlePositions[weaponKey] || [0, 0.1, 0.5]));
-  weapon.position.set(0, 0.18, 0.08);
-  weapon.rotation.set(0, 0, 0);
   weapon.userData.weaponKey = weaponKey;
+  Humans.holdWeapon(weapon, null);       // nel palmo, in scala con la mano
   return weapon;
 }
 
@@ -670,38 +420,22 @@ function updatePlayerWeaponMesh() {
   const leftHand = player.userData.limbs && player.userData.limbs.leftHand;
   if (leftHand) {
     leftHand.add(player.userData.weaponMesh);
+    Humans.holdWeapon(player.userData.weaponMesh, player.userData.limbs);
   } else {
     player.add(player.userData.weaponMesh);
   }
+  if (player.userData.driving) player.userData.weaponMesh.visible = false;   // cambio arma al volante
 }
 
 // ---------------------------------------------------------------------
 // 5. PEDONI
 // ---------------------------------------------------------------------
 function createPedestrianMesh() {
-  const {pick, box, painted, mesh, vertexMaterial} = ActorKit;
+  const look = randomCharacterLook();     // tutte le scelte casuali stanno qui
   const g = new THREE.Group();
-  g.userData.look = randomCharacterLook();
-  const mat = new THREE.MeshStandardMaterial({color: pick(SHIRT_COLORS), roughness: 0.85});
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 1.1, 8), mat);
-  body.position.y = 0.9; body.castShadow = true;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), new THREE.MeshStandardMaterial({color: g.userData.look.skin}));
-  head.position.y = 1.65; head.castShadow = true;
-  g.add(body, head);
-  addHumanoidLimbs(g, mat, 1.1);
   g.userData.isCivilian = true;
-  addSimpleFace(g, 1.65, 1);
-
-  // un accessorio ogni tanto: zaino, cravatta o giubbotto aperto
-  const extra = Math.random();
-  const color = pick(SHIRT_COLORS);
-  let pieces = null;
-  if (extra < 0.2) pieces = [[box(0.38, 0.45, 0.17, 0, 0.18, -0.29), color], [box(0.26, 0.16, 0.06, 0, 0.08, -0.39), 0x24272b]];
-  else if (extra < 0.35) pieces = [[ActorKit.torsoPanel(body, 0.34, 1.025), 0xf4f2ec], [ActorKit.torsoPanel(body, 0.09, 1.045), color]];
-  else if (extra < 0.55) pieces = [[ActorKit.torsoPanel(body, 0.28, 1.025), color]];
-  if (pieces) mesh(body, painted(pieces), vertexMaterial(0.8));
-
-  g.scale.setScalar(0.93 + Math.random() * 0.12);     // altezze diverse
+  Humans.build(g, look);
+  g.scale.setScalar(look.height);          // altezze diverse
   return g;
 }
 

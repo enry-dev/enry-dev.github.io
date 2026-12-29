@@ -18,11 +18,10 @@ function spawnPoliceCar(candidateFactory = null) {
   g.userData.isPolice = true;
   g.userData.hasDriver = false;
   g.userData.driverMesh = null;
-  g.userData.seat = {x: -0.4, y: -0.18, z: 0.3, s: 0.9};
+  g.userData.seat = {x: 0.4, y: -0.18, z: 0.3, s: 0.9};
   g.userData.cabinFloorY = 0.3;
   g.userData.cabinRoofY = 1.8;
   g.userData.collisionRadius = 2.2;
-  g.userData.commandMaxKmh = 120;
   g.userData.health = 100;
 
   const spawn = findSafeVehiclePosition(g, candidateFactory || (attempt => {
@@ -155,15 +154,15 @@ function startPolicePatrol(unit) {
 }
 
 const POLICE_LEVELS = [
-  {maxUnits: 1, carSpeed: 16, turnRate: 2.0, officers: 1, officerSpeed: 2.2, stopDist: 11, fleeDist: 28, resumeDist: 18, recallDist: 50},
+  {maxUnits: 1, carSpeed: 20, turnRate: 2.0, officers: 1, officerSpeed: 2.2, stopDist: 11, fleeDist: 28, resumeDist: 18, recallDist: 50},
 
-  {maxUnits: 2, carSpeed: 17, turnRate: 2.2, officers: 2, officerSpeed: 2.5, stopDist: 10, fleeDist: 26, resumeDist: 17, recallDist: 47},
+  {maxUnits: 2, carSpeed: 23, turnRate: 2.2, officers: 2, officerSpeed: 2.5, stopDist: 10, fleeDist: 26, resumeDist: 17, recallDist: 47},
 
-  {maxUnits: 3, carSpeed: 18, turnRate: 2.3, officers: 2, officerSpeed: 2.6, stopDist: 10, fleeDist: 26, resumeDist: 17, recallDist: 46},
+  {maxUnits: 3, carSpeed: 26, turnRate: 2.3, officers: 2, officerSpeed: 2.6, stopDist: 10, fleeDist: 26, resumeDist: 17, recallDist: 46},
 
-  {maxUnits: 4, carSpeed: 20, turnRate: 2.5, officers: 2, officerSpeed: 2.8, stopDist: 9, fleeDist: 24, resumeDist: 15, recallDist: 43},
+  {maxUnits: 4, carSpeed: 30, turnRate: 2.5, officers: 2, officerSpeed: 2.8, stopDist: 9, fleeDist: 24, resumeDist: 15, recallDist: 43},
 
-  {maxUnits: 5, carSpeed: 22, turnRate: 2.7, officers: 3, officerSpeed: 3.0, stopDist: 8, fleeDist: 22, resumeDist: 14, recallDist: 40},
+  {maxUnits: 5, carSpeed: 34, turnRate: 2.7, officers: 3, officerSpeed: 3.0, stopDist: 8, fleeDist: 22, resumeDist: 14, recallDist: 40},
 ];
 
 const MAX_ACTIVE_POLICE_UNITS = 20;
@@ -362,7 +361,10 @@ function updatePolice(dt) {
         off.mesh.rotation.y = angle;
 
         const stopDist = off.returning ? 1.6 : 1.3;
-        if (dist > stopDist) {
+        // l'auto è solida: l'agente si ferma quando ne raggiunge la fiancata
+        const goalCar = off.returning ? m : (mode === 'car' ? car : null);
+        const atCar = goalCar && vehicleOverlapsCircle(goalCar, off.mesh.position.x, off.mesh.position.z, 0.7);
+        if (dist > stopDist && !atCar) {
           const mv = slideMove(off.mesh.position.x, off.mesh.position.z, Math.sin(angle) * off.speed * dt, Math.cos(angle) * off.speed * dt, 0.7);
           off.mesh.position.x = mv.x; off.mesh.position.z = mv.z;
           animateHumanoid(off.mesh, off.speed, dt);

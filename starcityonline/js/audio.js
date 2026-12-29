@@ -333,20 +333,20 @@
 
   // gears: marce, top: velocità di fine ultima marcia, whine: sibilo trasmissione/turbo
   const engineProfiles = {
-    sedan:       {family: 'i4', idle: 850, redline: 5800, gears: 5, top: 32, gain: .78, cutoff: 1500, whine: .006},
-    standard:    {family: 'i4', idle: 850, redline: 5800, gears: 5, top: 32, gain: .78, cutoff: 1500, whine: .006},
-    hatch:       {family: 'i4', idle: 950, redline: 6500, gears: 5, top: 32, gain: .74, cutoff: 2100, whine: .008, pitch: 1.14},
-    suv:         {family: 'v6', idle: 750, redline: 5200, gears: 5, top: 30, gain: .86, cutoff: 1200, whine: .004},
-    supercar:    {family: 'v8', idle: 1000, redline: 7800, gears: 6, top: 42, gain: .95, cutoff: 3200, whine: .012, pops: true, turbo: .016},
-    police:      {family: 'v8', idle: 850, redline: 6200, gears: 5, top: 36, gain: .86, cutoff: 1900, whine: .006, pops: true},
+    sedan:       {family: 'i4', idle: 850, redline: 5800, gears: 5, top: 47, gain: .78, cutoff: 1500, whine: .006},
+    standard:    {family: 'i4', idle: 850, redline: 5800, gears: 5, top: 47, gain: .78, cutoff: 1500, whine: .006},
+    hatch:       {family: 'i4', idle: 950, redline: 6500, gears: 5, top: 46, gain: .74, cutoff: 2100, whine: .008, pitch: 1.14},
+    suv:         {family: 'v6', idle: 750, redline: 5200, gears: 5, top: 46, gain: .86, cutoff: 1200, whine: .004},
+    supercar:    {family: 'v8', idle: 1000, redline: 7800, gears: 6, top: 80, gain: .95, cutoff: 3200, whine: .012, pops: true, turbo: .016},
+    police:      {family: 'v8', idle: 850, redline: 6200, gears: 5, top: 55, gain: .86, cutoff: 1900, whine: .006, pops: true},
     truck:       {family: 'diesel', idle: 600, redline: 2500, gears: 6, top: 25, gain: .98, cutoff: 900, whine: .004, turbo: .02, heavy: true},
     closedTruck: {family: 'diesel', idle: 600, redline: 2500, gears: 6, top: 25, gain: .98, cutoff: 900, whine: .004, turbo: .02, heavy: true},
-    scooter:     {family: 'twostroke', idle: 1700, redline: 7800, gears: 1, top: 25, gain: .5, cutoff: 2600, whine: .01, bike: true},
-    naked:       {family: 'twin', idle: 1300, redline: 9200, gears: 6, top: 38, gain: .72, cutoff: 2900, whine: .008, pops: true, bike: true},
-    sport:       {family: 'i4', idle: 1300, redline: 11000, gears: 6, top: 42, gain: .72, cutoff: 3800, whine: .012, pops: true, bike: true, pitch: 1.08},
-    cruiser:     {family: 'vtwin', idle: 850, redline: 5200, gears: 5, top: 30, gain: .9, cutoff: 1300, whine: .003, bike: true},
-    supermoto:   {family: 'single', idle: 1700, redline: 9500, gears: 5, top: 34, gain: .68, cutoff: 3100, whine: .007, pops: true, bike: true},
-    quad:        {family: 'thumper', idle: 1200, redline: 7000, gears: 4, top: 27, gain: .76, cutoff: 1900, whine: .008, bike: true}
+    scooter:     {family: 'twostroke', idle: 1700, redline: 7800, gears: 1, top: 28, gain: .5, cutoff: 2600, whine: .01, bike: true},
+    naked:       {family: 'twin', idle: 1300, redline: 9200, gears: 6, top: 53, gain: .72, cutoff: 2900, whine: .008, pops: true, bike: true},
+    sport:       {family: 'i4', idle: 1300, redline: 11000, gears: 6, top: 65, gain: .72, cutoff: 3800, whine: .012, pops: true, bike: true, pitch: 1.08},
+    cruiser:     {family: 'vtwin', idle: 850, redline: 5200, gears: 5, top: 44, gain: .9, cutoff: 1300, whine: .003, bike: true},
+    supermoto:   {family: 'single', idle: 1700, redline: 9500, gears: 5, top: 61, gain: .68, cutoff: 3100, whine: .007, pops: true, bike: true},
+    quad:        {family: 'thumper', idle: 1200, redline: 7000, gears: 4, top: 26, gain: .76, cutoff: 1900, whine: .008, bike: true}
   };
 
   const profileFor = type => engineProfiles[type] || engineProfiles.sedan;
@@ -510,7 +510,7 @@
     const vehicle = context.mode === 'car' ? context.car : null;
     const u = vehicle ? vehicle.userData : null;
 
-    if (!vehicle || u.isWrecked) {
+    if (!vehicle || u.isWrecked || u.fuel <= 0) {   // a secco il motore si spegne
       if (drive.vehicle) {
         const profile = profileFor(drive.type);
         // spegnimento: i giri crollano
@@ -563,7 +563,21 @@
     const cranking = now < drive.ignitionUntil;
     const shifting = now < drive.shiftUntil;
 
-    let target = computeRpm(profile, speed, throttle, now) * rand(0.994, 1.006);
+    let target;
+    if (context.manualGear && profile.gears > 1) {
+      // cambio manuale: i giri seguono la marcia scelta dal giocatore
+      const gear = Math.min(context.manualGear, profile.gears) - 1;
+      if (gear !== drive.gear) {
+        drive.shiftUntil = now + (profile.heavy ? 0.28 : 0.13);
+        if (gear > drive.gear && profile.pops && throttle) playBackfire(now + 0.02, 0.55);
+        drive.gear = gear;
+      }
+      const fraction = clamp(speed / (context.gearTopSpeed || profile.top), 0, 1.15);
+      target = lerp(profile.idle, profile.redline, clamp(0.12 + 0.82 * fraction, 0, 1));
+    } else {
+      target = computeRpm(profile, speed, throttle, now);
+    }
+    target *= rand(0.994, 1.006);
     if (now < drive.ignitionUntil + 0.25) target = Math.max(target, lerp(profile.idle, profile.redline, 0.3));
     const inertia = target > drive.rpm ? (profile.heavy ? 5 : 11) : (shifting ? 18 : 6);
     drive.rpm += (target - drive.rpm) * (1 - Math.exp(-inertia * dt));
@@ -907,6 +921,18 @@
     mechClick(t + 0.14, 0.08, 900);
   }
 
+  // il motore tossisce, si spegne e suona l'avviso sul cruscotto
+  function playFuelEmptySound() {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    [0, 0.17, 0.42, 0.8].forEach((d, i) => {
+      const vol = 0.4 - i * 0.07;
+      noiseHit({t: t + d, type: 'lowpass', freq: 900 - i * 130, freqEnd: 140, vol, dur: 0.1, attack: 0.004, dest: buses.engines});
+      toneHit({t: t + d, freq: 95 - i * 12, freqEnd: 38, vol, dur: 0.13, dest: buses.engines});
+    });
+    [1.2, 1.5, 1.8].forEach(d => toneHit({t: t + d, wave: 'square', freq: 880, vol: 0.1, dur: 0.16, attack: 0.005}));
+  }
+
   function playVehicleExitSound() {
     if (!audioCtx) return;
     const t = audioCtx.currentTime;
@@ -951,9 +977,9 @@
     const p = Object.prototype.hasOwnProperty.call(hornProfiles, vehicleType)
       ? hornProfiles[vehicleType]
       : hornProfiles.standard;
+    const held = length === null;
     const release = p.air ? 0.14 : 0.07;
-    const end = t + Math.max(0.12, p.dur * length);
-    const stopAt = end + release + 0.05;
+    const end = held ? null : t + Math.max(0.12, p.dur * length);
 
     const panner = createPanner(2, 60, 'inverse', buses.sfx);
     setAudioPosition(panner, {
@@ -968,8 +994,10 @@
     out.gain.setValueAtTime(0.0001, t);
     out.gain.exponentialRampToValueAtTime(peak, t + 0.012);
     out.gain.exponentialRampToValueAtTime(peak * 0.78, t + 0.07);
-    out.gain.setValueAtTime(peak * 0.78, end);
-    out.gain.exponentialRampToValueAtTime(0.0001, end + release);
+    if (!held) {
+      out.gain.setValueAtTime(peak * 0.78, end);
+      out.gain.exponentialRampToValueAtTime(0.0001, end + release);
+    }
     sendReverb(out, p.rev);
 
     // il suono del trombino: filtri che imitano la tromba e la membrana
@@ -989,7 +1017,6 @@
     const buzzDepth = gainNode(0.06, mix.gain);
     buzz.connect(buzzDepth);
     buzz.start(t);
-    buzz.stop(stopAt);
 
     const voices = [buzz];
     const noteGain = 0.2 / Math.sqrt(p.notes.length);
@@ -1003,11 +1030,12 @@
         osc.frequency.setValueAtTime(f * detune * 1.035, t);
         osc.frequency.exponentialRampToValueAtTime(f * detune, t + 0.06);
         // piccola instabilità di intonazione nella tenuta
-        osc.frequency.linearRampToValueAtTime(f * detune * (1 + (i ? -0.004 : 0.003)), end);
+        if (!held) {
+          osc.frequency.linearRampToValueAtTime(f * detune * (1 + (i ? -0.004 : 0.003)), end);
+        }
         const g = gainNode(noteGain * level, mix);
         osc.connect(g);
         osc.start(t);
-        osc.stop(stopAt);
         voices.push(osc);
       });
     });
@@ -1017,15 +1045,49 @@
     noiseHit({t, type: 'bandpass', freq: 2400, q: 1.1, vol: 0.05, dur: 0.025, attack: 0.001, dest: panner});
     noiseHit({t: t + 0.01, buffer: 'pink', type: 'bandpass', freq: p.air ? 700 : 1500, q: 0.9,
       vol: p.air ? 0.06 : 0.025, dur: p.dur, attack: 0.03, dest: panner});
-    if (p.air) {
+    if (!held && p.air) {
       // sfiato dell'aria compressa quando si molla il pulsante
       noiseHit({t: end, type: 'highpass', freq: 2600, vol: 0.05, dur: 0.2, attack: 0.01, dest: panner});
     }
 
-    releaseAt(stopAt + 0.4, () => {
+    const cleanup = () => {
       voices.forEach(v => v.disconnect());
       panner.disconnect();
-    });
+    };
+
+    if (held) {
+      let stopped = false;
+      return () => {
+        if (stopped) return;
+        stopped = true;
+        const releaseStart = audioCtx.currentTime;
+        const stopAt = releaseStart + release + 0.05;
+        out.gain.cancelAndHoldAtTime(releaseStart);
+        out.gain.exponentialRampToValueAtTime(0.0001, releaseStart + release);
+        voices.forEach(v => v.stop(stopAt));
+        if (p.air) {
+          noiseHit({t: releaseStart, type: 'highpass', freq: 2600, vol: 0.05, dur: 0.2, attack: 0.01, dest: panner});
+        }
+        releaseAt(stopAt + 0.4, cleanup);
+      };
+    }
+
+    const stopAt = end + release + 0.05;
+    voices.forEach(v => v.stop(stopAt));
+    releaseAt(stopAt + 0.4, cleanup);
+  }
+
+  let playerHornRelease = null;
+  function startVehicleHorn(position, vehicleType) {
+    if (playerHornRelease) return;
+    playerHornRelease = playVehicleHorn(position, vehicleType, null) || null;
+  }
+
+  function stopVehicleHorn() {
+    if (!playerHornRelease) return;
+    const release = playerHornRelease;
+    playerHornRelease = null;
+    release();
   }
 
   const gunPresets = {
@@ -1307,5 +1369,22 @@
     if (buses) buses.master.gain.setTargetAtTime(clamp(value, 0, 1), audioCtx.currentTime, 0.05);
   }
 
-  window.GameAudio = { initAudio, playGunshot, playKillSound, playCrashSound, playReloadStartSound, playReloadCompleteSound, playEmptyAmmoSound, playWeaponSwitchSound, playCoinPickupSound, playVehicleEnterSound, playVehicleExitSound, playVehicleHorn, updateVehicleEngine, updateDriftSound, updateSiren, resume, setMasterVolume };
+  // boato: arriva in ritardo (343 m/s) e più cupo da lontano; da vicino fischiano le orecchie
+  function playExplosion(position, distance, scale) {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime + distance / 343;
+    const vol = scale * clamp(1.2 - distance / 160, 0.1, 1.2);
+    const muffle = clamp(1 - distance / 110, 0.08, 1);
+    const dest = createPanner(14, 300, 'inverse', buses.sfx);
+    setAudioPosition(dest, position);
+    releaseAt(t + 6, () => dest.disconnect());
+    noiseHit({t, type: 'highpass', freq: 1800, vol: vol * muffle, dur: 0.05, attack: 0.001, dest});
+    noiseHit({t, type: 'lowpass', freq: 5000 * muffle + 200, freqEnd: 90, vol, dur: 1.1, attack: 0.002, dest, reverb: 0.9});
+    toneHit({t, freq: 90, freqEnd: 22, vol, dur: 1.2, attack: 0.002, dest});
+    noiseHit({t: t + 0.05, buffer: 'brown', type: 'lowpass', freq: 500, freqEnd: 60, vol: vol * 0.9, dur: 2.8, attack: 0.05, dest, reverb: 0.6});
+    noiseHit({t: t + 0.45, buffer: 'crackle', type: 'bandpass', freq: 1500, q: 0.7, vol: vol * 0.6 * muffle, dur: 1.8, attack: 0.2, dest});
+    if (distance < 12) toneHit({t: t + 0.1, freq: 5200, vol: 0.09 * (1 - distance / 12), dur: 3.5, attack: 0.05});
+  }
+
+  window.GameAudio = { playExplosion, initAudio, playGunshot, playKillSound, playCrashSound, playReloadStartSound, playReloadCompleteSound, playEmptyAmmoSound, playWeaponSwitchSound, playCoinPickupSound, playVehicleEnterSound, playVehicleExitSound, playFuelEmptySound, playVehicleHorn, startVehicleHorn, stopVehicleHorn, updateVehicleEngine, updateDriftSound, updateSiren, resume, setMasterVolume };
 })();

@@ -42,7 +42,7 @@ function setupMouseLook() {
     }
     // FIX #2: rimossa la riga morta "hadPointerLock = false" (veniva
     // comunque sovrascritta due righe sotto con lo stesso valore).
-    if (hadPointerLock && !pointerLocked && running && !paused && !Workshop.isOpen()) {
+    if (hadPointerLock && !pointerLocked && running && !paused && !Workshop.isOpen() && !BigMap.isOpen() && !GasStation.isOpen()) {
       togglePause(true);
     }
     hadPointerLock = pointerLocked;
@@ -65,7 +65,7 @@ function setupMouseLook() {
   });
 
   document.addEventListener('wheel', e => {
-    if (!running || paused || Workshop.isOpen() || e.target.closest('#command-console')) return;
+    if (!running || paused || Workshop.isOpen() || GasStation.isOpen() || e.target.closest('#command-console')) return;
     e.preventDefault();
     const currentIndex = WEAPON_ORDER.indexOf(currentWeapon);
     const direction = e.deltaY > 0 ? 1 : -1;
@@ -75,7 +75,7 @@ function setupMouseLook() {
   }, {passive: false});
 
   document.addEventListener('mousedown', e => {
-    if (!running || Workshop.isOpen()) return;
+    if (!running || Workshop.isOpen() || GasStation.isOpen()) return;
     if (e.target.closest('#pause-overlay, #workshop-prompt')) return;
     if (e.button !== 0 && e.button !== 2) return;
 

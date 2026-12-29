@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="it">
 
 <head>
@@ -50,7 +50,7 @@
         </div>
       </section>
     </main>
-    <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
+    <div class="version-label">VERSIONE 7.0 (28/11/2026)</div>
   </div>
 
   <div id="mods-overlay" role="dialog" aria-modal="true" aria-labelledby="mods-title">
@@ -110,7 +110,7 @@
       </div>
       <div class="pause-hint">Premi ESC per riprendere</div>
     </div>
-    <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
+    <div class="version-label">VERSIONE 7.0 (28/11/2026)</div>
   </div>
 
   <div id="hud" style="display:none;">
@@ -145,9 +145,29 @@
 
     <div id="minimap-wrap" class="hud-panel"><canvas id="minimap" width="170" height="170"></canvas></div>
     <div id="speed-wrap" class="hud-panel" style="display:none;">
-      <div class="speed-gauge" aria-hidden="true"><div id="speed-gauge-fill"></div></div>
-      <div id="speed-val">0</div>
-      <div id="speed-unit">KM/H</div>
+      <div id="speedometer">
+        <svg viewBox="0 0 160 160" aria-hidden="true">
+          <circle class="speedo-face" cx="80" cy="80" r="77"/>
+          <path class="speedo-track" d="M32.62 127.38 A67 67 0 1 1 127.38 127.38"/>
+          <path id="speedo-redzone" pathLength="100" d="M32.62 127.38 A67 67 0 1 1 127.38 127.38"/>
+          <path id="speedo-progress" pathLength="100" d="M32.62 127.38 A67 67 0 1 1 127.38 127.38"/>
+          <g id="speedo-scale"></g>
+          <g id="speedo-needle">
+            <polygon points="78.2,92 79.4,22 80.6,22 81.8,92"/>
+          </g>
+          <circle class="speedo-hub" cx="80" cy="80" r="6"/>
+        </svg>
+        <div id="speed-gear" aria-label="Marcia inserita">A1</div>
+        <div class="speedo-readout">
+          <div id="speed-val">0</div>
+          <div id="speed-unit">KM/H</div>
+        </div>
+      </div>
+      <br>
+      <div id="fuel-wrap">
+        <div class="nitro-bar"><div id="fuel-fill"></div></div>
+        <div class="nitro-label">CARBURANTE</div>
+      </div>
       <div id="nitro-wrap" style="display:none;">
         <div class="nitro-bar"><div id="nitro-fill"></div></div>
         <div class="nitro-label">NITRO · W W</div>
@@ -157,13 +177,13 @@
         <div class="nitro-label">IMPENNATA · Q</div>
       </div>
     </div>
-    <div class="version-label">VERSIONE 6.0 (28/11/2026)</div>
+    <div class="version-label">VERSIONE 7.0 (28/11/2026)</div>
     <div id="debug-panel" aria-label="Informazioni debug" style="display:none;">
       <div class="debug-title">DEBUG / LIVE</div>
       <div id="debug-readout"></div>
     </div>
     <div id="toast"></div>
-    <div id="controls-hint">W/S/A/D muovi · SHIFT deriva in auto · C suona il clacson · Q impenna (moto, a velocità max) · W W nitro · 0 mano libera · Tasto sinistro spara/pugno/usa oggetto · E entra/esci/trascina il civile · Mouse guarda · Rotella / 1-6 cambia oggetto · Tasto destro mira</div>
+    <div id="controls-hint">W/S/A/D muovi · SHIFT deriva in auto · FRECCIA SU/GIÙ cambia marcia · N cambio automatico · C suona il clacson · Q impenna (moto, a velocità max) · W W nitro · 0 mano libera · Tasto sinistro spara/pugno/usa oggetto · E entra/esci/trascina il civile · Mouse guarda · Rotella / 1-6 cambia oggetto · Tasto destro mira</div>
     <div id="inventory-bar" class="hud-panel" aria-label="Inventario" aria-hidden="true">
         <div class="inventory-slot" data-weapon="pistol" aria-label="Slot 1: Pistola">
           <span class="inventory-number">1</span>
@@ -273,18 +293,27 @@
   <script src="js/audio.js"></script>
   <script src="js/state.js"></script>
   <script src="js/input-camera.js"></script>
+  <script src="js/shops.js"></script>
   <script src="js/world.js"></script>
   <script src="js/workshop.js"></script>
   <script src="js/vehicles.js"></script>
   <script src="js/actors.js"></script>
+  <script src="js/humans.js"></script>
   <script src="js/police-models.js"></script>
   <script src="js/police.js"></script>
   <script src="js/combat.js"></script>
+  <script src="js/damage.js"></script>
+  <script src="js/perf.js"></script>
   <script src="js/physics.js"></script>
   <script src="js/traffic-ai.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="js/ragdoll.js"></script>
+  <script src="js/explosion.js"></script>
   <script src="js/multiplayer.js"></script>
+  <script src="js/crash.js"></script>
+  <script src="js/gasstation.js"></script>
   <script src="js/init.js"></script>
+  <script src="js/bigmap.js"></script>
   <script src="js/main.js"></script>
   <script src="js/mods.js"></script>
   <script src="js/trailer.js"></script>

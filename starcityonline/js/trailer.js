@@ -24,7 +24,7 @@ const bc = (i, j) => ({x: -CITY_HALF + i * BLOCK_SIZE + BLOCK_SIZE / 2, z: -CITY
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const lerp = (a, b, u) => a + (b - a) * u;
 const ease = u => u * u * (3 - 2 * u);
-let t0 = 0, T = 0, cur = -1, S = {}, tScale = 1, tTarget = 1, slowUntil = 0, driving = false, pi = 0, stuck = 0, started = false;
+let T = 0, cur = -1, S = {}, tScale = 1, tTarget = 1, slowUntil = 0, driving = false, pi = 0, stuck = 0, started = false;
 let lastNow = 0, rdt = 0.016, spawnQ = 0, goQ = 0, lgOn = false, rollS = 0, lastVig = -1;
 let menuUp = false, audioOrig = null;
 let px, pz, Fx, Fz, Rx, Rz, sp;
@@ -79,9 +79,22 @@ function applyCam(lag, roll, punch, amp) {
     camera.position.y += amp * 0.7 * wob(9, 2.1);
     camera.position.z += amp * wob(6.3, 4.2);
   }
+  keepCameraOutside();
   camera.up.copy(tup); camera.lookAt(clook); camera.up.set(0, 1, 0);
   if (roll) camera.rotateZ(roll);
   camera.fov = cfov + punch; camera.updateProjectionMatrix();
+}
+
+const insideBuilding = (x, y, z) => buildingsAABB.some(b =>
+  x > b.minX - 0.4 && x < b.maxX + 0.4 && z > b.minZ - 0.4 && z < b.maxZ + 0.4 && y < (b.maxY ?? Infinity));
+function keepCameraOutside() {
+  const p = camera.position;
+  let free = 1;
+  for (let k = 1; k <= 24; k++) {
+    _v.copy(clook).lerp(p, k / 24);
+    if (insideBuilding(_v.x, _v.y, _v.z)) {free = Math.max(0.15, (k - 1) / 24); break;}
+  }
+  if (free < 1) p.lerp(clook, 1 - free);
 }
 
 const trailAt = age => {
@@ -274,8 +287,8 @@ function drive() {
   const diff = wrap(Math.atan2(dx, dz) - car.rotation.y);
   keys.a = diff > 0.05; keys.d = diff < -0.05;
   keys.shift = Math.abs(diff) > 0.3 && carSpeed > 6;
-  const tgt = d < 26 ? 20 : 36;
-  keys.w = carSpeed < tgt; keys.s = carSpeed > tgt + 5;
+  const tgt = d < 26 ? 14 : 24;
+  keys.w = carSpeed < tgt; keys.s = false; keys[' '] = carSpeed > tgt + 5;
   car.userData.speedMult = 1;
   car.userData.health = Math.max(car.userData.health || 100, 60);
   state.health = 100; state.wanted = 5;
@@ -287,8 +300,8 @@ function drive() {
     if (e > lim) {car.position.x = q.x + ex / e * lim; car.position.z = q.z + ez / e * lim;}
     if (e > 0.5 && collidesBuildingForVehicle(car, cp.x + Fx * carSpeed * 0.12, cp.z + Fz * carSpeed * 0.12)) {cp.x -= ex / e * 0.6; cp.z -= ez / e * 0.6;}
   }
-  stuck = Math.abs(carSpeed) < 3 ? stuck + 1 : 0;
-  if (stuck > 50) {
+  stuck = Math.abs(carSpeed) < 3 ? stuck + rdt : 0;
+  if (stuck > 1.2) {
     const r = trailAt(3);
     if (r) {car.position.x = r.x; car.position.z = r.z; car.rotation.y = r.r; carSpeed = 14; carDriftVelocity.set(0, 0, 0);}
     stuck = 0;
@@ -324,14 +337,15 @@ function enter(i) {
   if (o.blast) {
     const r = trailAt(2.2);
     if (r) explodeDynamite(new THREE.Vector3(r.x, 0, r.z));
-    slowUntil = performance.now() / 1000 + 1.4; S.bt = T;
+    slowUntil = T + 1.4; S.bt = T;
   }
   $('hud').style.display = 'none';
 }
 
 function cam() {
-  const now = performance.now() / 1000; T = now - t0;
+  const now = performance.now() / 1000;
   rdt = Math.min(0.05, Math.max(0.001, now - lastNow)); lastNow = now;
+  T += rdt;
   if (T >= MAX_TRAILER_DURATION) {vanish(); return;}
   adaptRes(now);
   const c = car.position; px = c.x; pz = c.z;
@@ -355,7 +369,7 @@ function cam() {
 
   // rallenty morbido: entra veloce, esce piano
   {
-    tTarget = slowUntil > now ? 0.28 : (o.ts || 1);
+    tTarget = slowUntil > T ? 0.28 : (o.ts || 1);
     tScale += (tTarget - tScale) * (1 - Math.exp(-rdt * (tTarget < tScale ? 14 : 4)));
   }
 
@@ -438,8 +452,16 @@ function start() {
   const _dv = damageVehicle, _bv = breakVehicle, _rb = registerBuildingImpact;
   damageVehicle = (v, a) => {if (v !== car) _dv(v, a);};
   breakVehicle = v => {if (v !== car) _bv(v);};
-  registerBuildingImpact = (v, s) => {if (v !== car) _rb(v, s);};
-  updateCamera = cam; checkBusted = () => {}; updateWantedDecay = () => {}; showToast = () => {};
+  registerBuildingImpact = (v, ...a) => {if (v !== car) _rb(v, ...a);};
+  Crash.impact = () => {};
+  const graphics = getGraphicsSettings;
+  getGraphicsSettings = () => Object.assign({}, graphics(), {effectLights: false});
+  gearbox.manual = false;
+  // un errore nella regia non deve congelare il rendering
+  updateCamera = () => {
+    try {cam();} catch (e) {console.error('Trailer:', e); skip();}
+  };
+  checkBusted = () => {}; updateWantedDecay = () => {}; showToast = () => {};
   // finché il trailer gira, blur / uscita dal pointer lock non devono mettere il gioco in pausa
   togglePause = () => {};
   const gd = clock.getDelta.bind(clock); clock.getDelta = () => gd() * tScale;
@@ -458,7 +480,8 @@ function start() {
   try {renderer.compile(scene, camera);} catch (e) {}
   scene.remove(policeHelicopterModel);
 
-  t0 = lastNow = lastPr = performance.now() / 1000;
+  T = 0;
+  lastNow = lastPr = performance.now() / 1000;
 }
 
 // --- avvio automatico; ESC (o X su mobile) salta al menu ---------------
